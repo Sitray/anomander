@@ -1,0 +1,895 @@
+/*
+ * The stage of the demo: a Mac-like screen (1440 × 810 points, scaled to a 1920 × 1080 frame by
+ * the camera) with the app's two windows on it, and the video's own layers over it: captions and
+ * the title and end cards. Colours come from the app icon: ink, bone and ember.
+ */
+
+:root {
+  color-scheme: light;
+  --ink: #1d1f24;
+  --bone: #ebe7df;
+  --ember: #d47a3a;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* The frame has its own size: nothing here follows the browser's window. */
+#frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background:
+    radial-gradient(70% 90% at 78% 110%, rgb(212 122 58 / 0.16) 0%, transparent 70%),
+    radial-gradient(60% 80% at 10% -10%, rgb(90 70 110 / 0.14) 0%, transparent 70%), #0c0b0e;
+}
+
+/* What the camera looks through: a rounded view, inset in the dark frame. */
+#view {
+  position: absolute;
+  left: 56px;
+  top: 56px;
+  width: 1808px;
+  height: 968px;
+  overflow: hidden;
+  border-radius: 30px;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.09),
+    0 30px 90px rgb(0 0 0 / 0.55);
+}
+
+/* A capture of the screen: the screen whole, edge to edge, and nothing of the film. */
+.still #view {
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  border-radius: 0;
+}
+
+.still #beat,
+.still #speed {
+  display: none;
+}
+
+html,
+body {
+  margin: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: #15161a;
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  cursor: none;
+  user-select: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ---------- The desktop ---------- */
+
+#wallpaper {
+  position: absolute;
+  inset: -6%;
+  background:
+    radial-gradient(46% 58% at 82% 12%, rgb(246 205 160 / 0.95) 0%, transparent 70%),
+    radial-gradient(50% 60% at 96% 78%, rgb(214 122 58 / 0.85) 0%, transparent 68%),
+    radial-gradient(60% 70% at 52% 108%, rgb(132 62 74 / 0.9) 0%, transparent 70%),
+    radial-gradient(70% 80% at 8% 18%, rgb(58 62 92 / 0.95) 0%, transparent 72%),
+    linear-gradient(140deg, #23242e 0%, #4a3848 46%, #a65a36 100%);
+  transform-origin: 50% 50%;
+}
+
+/* A little grain, so the gradient does not band once compressed. */
+#wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.16;
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='240' height='240' filter='url(%23n)'/></svg>");
+}
+
+#camera {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1440px;
+  height: 810px;
+  transform-origin: 0 0;
+  transition: opacity 500ms ease-in-out;
+}
+
+#camera[data-off="true"] {
+  opacity: 0;
+}
+
+#screen {
+  position: absolute;
+  inset: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+#menubar {
+  position: absolute;
+  /* Wider than the screen, so a close shot never shows where it ends. */
+  inset: 0 -800px auto -800px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 818px;
+  background: rgb(245 240 232 / 0.34);
+  backdrop-filter: blur(24px) saturate(1.4);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+.menu-left,
+.menu-right {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.menu-left strong {
+  font-weight: 700;
+}
+
+.menu-right {
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+#notch {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  /* As wide as the notice that drops from it (`PILL_WIDTH` of `notch.rs`). */
+  width: 176px;
+  height: 36px;
+  margin-left: -88px;
+  background: #000;
+  border-radius: 0 0 9px 9px;
+}
+
+#tray {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+
+#tray > * {
+  grid-area: 1 / 1;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.tray-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+  opacity: 0;
+}
+
+.tray-wave i {
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: currentColor;
+  transform: scaleY(0.3);
+  animation: wave 900ms ease-in-out infinite alternate;
+}
+
+.tray-wave i:nth-child(2) {
+  animation-delay: -300ms;
+}
+
+.tray-wave i:nth-child(3) {
+  animation-delay: -600ms;
+}
+
+.tray-wave i:nth-child(4) {
+  animation-delay: -150ms;
+}
+
+#tray[data-working="true"] .tray-mark {
+  opacity: 0;
+}
+
+#tray[data-working="true"] .tray-wave {
+  opacity: 1;
+}
+
+@keyframes wave {
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* The notch window: transparent, over the top centre of the screen (`notch.rs`). */
+#notch-window {
+  position: absolute;
+  left: 624px;
+  top: 0;
+  width: 192px;
+  height: 88px;
+  border: 0;
+  background: transparent;
+  /* The page is dark: with the same scheme here its canvas stays transparent. */
+  color-scheme: dark;
+  pointer-events: none;
+}
+
+/* ---------- Windows ---------- */
+
+.win {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 11px;
+  background: #f5f2ec;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.28),
+    0 2px 6px rgb(0 0 0 / 0.14),
+    0 22px 60px rgb(12 10 20 / 0.42),
+    0 44px 110px rgb(12 10 20 / 0.24);
+  transform-origin: 50% 40%;
+}
+
+.titlebar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  background: linear-gradient(#ece8e1, #e4dfd6);
+  border-bottom: 1px solid rgb(29 31 36 / 0.14);
+}
+
+.titlebar .title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #4a4c52;
+  letter-spacing: 0.01em;
+}
+
+.lights {
+  position: absolute;
+  left: 10px;
+  display: flex;
+  gap: 8px;
+}
+
+.lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ec6a5e;
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.18);
+}
+
+.lights i:nth-child(2) {
+  background: #f4bf4f;
+}
+
+.lights i:nth-child(3) {
+  background: #61c554;
+}
+
+.win[data-front="false"] .lights i {
+  background: #cfcac1;
+}
+
+.win[data-front="false"] .titlebar .title {
+  color: #8d8c88;
+}
+
+#app {
+  left: 0;
+  top: 0;
+  width: 440px;
+  height: 600px;
+}
+
+#app iframe {
+  flex: 1;
+  width: 440px;
+  border: 0;
+  background: #f5f2ec;
+}
+
+/* ---------- The browser a subscription login opens ---------- */
+
+#browser {
+  /* The browser comes to the front over the app, as macOS brings a window it opens. */
+  z-index: 3;
+  left: 640px;
+  top: 96px;
+  width: 640px;
+  height: 470px;
+  background: #fff;
+  color: #1f2530;
+}
+
+#browser .titlebar {
+  background: linear-gradient(#f1f2f4, #e6e8ec);
+}
+
+#browser .address {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 300px;
+  justify-content: center;
+  padding: 3px 14px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.06);
+  font-size: 12px;
+  color: #50545c;
+}
+
+.browser-page {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+
+.browser-signin,
+.browser-done {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 300px;
+  text-align: center;
+  transition:
+    opacity 0.35s ease,
+    transform 0.35s ease;
+}
+
+.browser-page h3 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.browser-who {
+  margin: 0 0 22px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #5d626b;
+}
+
+.browser-field {
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid #d5d8de;
+  border-radius: 8px;
+  font-size: 14px;
+  text-align: left;
+  color: #1f2530;
+}
+
+.browser-secret {
+  letter-spacing: 0.12em;
+}
+
+#browser-continue {
+  width: 100%;
+  margin-top: 8px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #16181d;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.browser-done {
+  color: #1f8a4c;
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.browser-done h3 {
+  margin-top: 12px;
+  color: #1f2530;
+}
+
+.browser-done p {
+  margin: 0;
+  font-size: 13px;
+  color: #5d626b;
+}
+
+#browser[data-step="1"] .browser-signin {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+#browser[data-step="1"] .browser-done {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- The stage's own mail app: what the task on the computer acts on ---------- */
+
+#mail {
+  left: 84px;
+  top: 64px;
+  width: 820px;
+  height: 500px;
+  background: #fff;
+  color: #1f2530;
+}
+
+#mail .titlebar {
+  background: linear-gradient(#f1f2f4, #e6e8ec);
+}
+
+.mail-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.mail-side {
+  flex: none;
+  width: 190px;
+  padding: 16px 10px;
+  background: #eef0f4;
+  border-right: 1px solid #dcdfe6;
+}
+
+.mail-side-title {
+  margin: 0 8px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #7c8493;
+}
+
+.mail-side ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mail-side li {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  color: #2b3240;
+}
+
+.mail-side li b {
+  font-weight: 500;
+  color: #7c8493;
+}
+
+.mail-side li.on {
+  background: #d9dfeb;
+  font-weight: 600;
+}
+
+.mail-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.mail-compose {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 26px 24px;
+}
+
+.mail-compose header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.mail-compose h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.mail-ghost,
+.mail-send {
+  appearance: none;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid #cfd4de;
+  border-radius: 8px;
+  background: #fff;
+  font: 600 14px var(--font);
+  color: #3a4252;
+}
+
+.mail-send {
+  min-width: 92px;
+  border-color: #2b4fbf;
+  background: #3560dc;
+  color: #fff;
+  transition:
+    transform 120ms var(--ease-out),
+    background 120ms;
+}
+
+.mail-send[data-pressed="true"] {
+  transform: scale(0.96);
+  background: #2b4fbf;
+}
+
+.mail-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 11px 0;
+  border-bottom: 1px solid #e6e9ef;
+  font-size: 14px;
+}
+
+.mail-field span {
+  width: 54px;
+  color: #7c8493;
+}
+
+.mail-field em {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e4eaf8;
+  font-style: normal;
+  font-weight: 500;
+  color: #26418f;
+}
+
+.mail-field strong {
+  font-weight: 600;
+}
+
+.mail-text {
+  position: relative;
+  flex: 1;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid #dfe3ea;
+  border-radius: 10px;
+  font-size: 15.5px;
+  line-height: 1.5;
+  transition:
+    border-color 160ms,
+    box-shadow 160ms;
+}
+
+.mail-text .placeholder {
+  color: #a3aab8;
+}
+
+.mail-text .caret {
+  display: none;
+  width: 1.5px;
+  height: 1.15em;
+  margin-left: 1px;
+  vertical-align: -0.18em;
+  background: #3560dc;
+}
+
+#mail:not([data-state="0"]) .mail-text {
+  border-color: #3560dc;
+  box-shadow: 0 0 0 3px rgb(53 96 220 / 0.18);
+}
+
+#mail:not([data-state="0"]) .mail-text .caret {
+  display: inline-block;
+}
+
+#mail:not([data-state="0"]) .mail-text .placeholder {
+  display: none;
+}
+
+.mail-sent {
+  flex: 1;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #2f8f57;
+}
+
+.mail-sent h3 {
+  margin: 10px 0 0;
+  font-size: 20px;
+  font-weight: 650;
+  color: #1f2530;
+}
+
+.mail-sent p {
+  margin: 0;
+  font-size: 14px;
+  color: #6b7383;
+}
+
+#mail[data-state="3"] .mail-compose {
+  display: none;
+}
+
+#mail[data-state="3"] .mail-sent {
+  display: flex;
+}
+
+/* ---------- The pointer ---------- */
+
+#cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 50;
+  pointer-events: none;
+}
+
+#cursor svg {
+  position: absolute;
+  left: -5px;
+  top: -3px;
+  filter: drop-shadow(0 1.5px 2px rgb(0 0 0 / 0.35));
+  transform-origin: 5px 3px;
+  transition: transform 110ms var(--ease-out);
+}
+
+#cursor[data-down="true"] svg {
+  transform: scale(0.84);
+}
+
+#cursor .ripple {
+  position: absolute;
+  left: -17px;
+  top: -17px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid var(--ember);
+  background: rgb(212 122 58 / 0.18);
+  opacity: 0;
+  transform: scale(0.3);
+}
+
+#cursor[data-ripple="true"] .ripple {
+  animation: ripple 460ms var(--ease-out) forwards;
+}
+
+@keyframes ripple {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+
+/* ---------- The caption card: always in the lower left, over the demo ---------- */
+
+#beat {
+  position: absolute;
+  left: 44px;
+  bottom: 44px;
+  z-index: 80;
+  max-width: 620px;
+  padding: 22px 34px 25px 32px;
+  border-radius: 16px;
+  background: rgb(17 16 19 / 0.8);
+  backdrop-filter: blur(26px) saturate(1.2);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.07),
+    0 20px 54px rgb(0 0 0 / 0.36);
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 220ms ease-out,
+    transform 320ms var(--ease-out);
+}
+
+#beat[data-on="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+#beat::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 20px;
+  bottom: 20px;
+  width: 4px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(#f0a868, var(--ember));
+}
+
+#beat p {
+  margin: 0;
+}
+
+#beat .eyebrow {
+  font: 650 16px / 1 var(--font);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #eaa46c;
+}
+
+#beat .headline {
+  margin-top: 13px;
+  font: 700 41px / 1.13 var(--display);
+  letter-spacing: -0.026em;
+  color: #f6f3ed;
+}
+
+#beat .headline span {
+  display: block;
+  white-space: nowrap;
+}
+
+/* ---------- The speed badge: a stretch played faster than life ---------- */
+
+#speed {
+  position: absolute;
+  right: 30px;
+  top: 30px;
+  z-index: 80;
+  margin: 0;
+  padding: 9px 14px 9px 12px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgb(17 16 19 / 0.8);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  font: 700 21px / 1 var(--display);
+  color: #f0a868;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+#speed[data-on="true"] {
+  opacity: 1;
+}
+
+/* ---------- The mark on the bare wallpaper: the first shot and the last ---------- */
+
+.card {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(
+    60% 70% at 50% 50%,
+    rgb(12 11 14 / 0.5) 0%,
+    rgb(12 11 14 / 0.16) 100%
+  );
+  color: var(--bone);
+  pointer-events: none;
+}
+
+.card > * {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 450ms ease-in,
+    transform 450ms ease-in;
+}
+
+.card[data-in="true"] > * {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 700ms var(--ease-out),
+    transform 900ms var(--ease-out);
+}
+
+.card-mark .ring {
+  stroke: var(--bone);
+  stroke-dasharray: 1.06;
+  stroke-dashoffset: 1.06;
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+  transition: stroke-dashoffset 900ms cubic-bezier(0.65, 0, 0.35, 1) 100ms;
+}
+
+.card-mark .dot {
+  fill: var(--ember);
+  transform: scale(0);
+  transform-origin: 50% 50%;
+  transition: transform 480ms cubic-bezier(0.34, 1.56, 0.64, 1) 700ms;
+}
+
+.card[data-in="true"] .card-mark .ring {
+  stroke-dashoffset: 0;
+}
+
+.card[data-in="true"] .card-mark .dot {
+  transform: none;
+}
+
+.card h1 {
+  margin: 36px 0 0;
+  padding-left: 0.2em;
+  font: 650 88px / 1 var(--display);
+  letter-spacing: 0.2em;
+  text-shadow: 0 2px 30px rgb(0 0 0 / 0.35);
+}
+
+.card[data-in="true"] h1 {
+  transition-delay: 250ms;
+}
+
+.card .tagline,
+.card .facts {
+  margin: 28px 0 0;
+  font: 650 46px / 1.2 var(--display);
+  letter-spacing: -0.024em;
+  color: #f1ede6;
+  text-shadow: 0 2px 24px rgb(0 0 0 / 0.4);
+}
+
+.card[data-in="true"] .tagline,
+.card[data-in="true"] .facts {
+  transition-delay: 550ms;
+}
+
+#end-card h1 {
+  margin-top: 28px;
+  font-size: 64px;
+}
+
+#end-card .fine {
+  position: absolute;
+  bottom: 44px;
+  margin: 0;
+  font: 500 20px / 1 var(--font);
+  letter-spacing: 0.03em;
+  color: rgb(255 255 255 / 0.62);
+}
+
+.card[data-in="true"] .fine {
+  transition-delay: 900ms;
+}
