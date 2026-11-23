@@ -7,7 +7,12 @@ export const SAID = {
   notion: 'What is still open in the launch plan in Notion?',
   invoices: 'How much did I invoice in October?',
   computer: 'Finish the draft to Lucy: tell her the demo is ready, then send it.',
+  spending: 'How much did I spend on restaurants in November?',
 } as const;
+
+/** The answer that comes while the principal is in another app: a notification. */
+export const SPENDING =
+  'You spent €141.20 on restaurants in November, in 6 expenses. The last one: €23.00 at Casa Julián.';
 
 /** The expense the first message is read as. */
 export const EXPENSE = { cents: 2300, merchant: 'Casa Julián', category: 'restaurants' } as const;

@@ -11,6 +11,8 @@ export interface StageHooks {
   reveal(): void;
   /** `set_thinking` and `set_task_running`: the two signals the menu bar and the notch follow. */
   working(signal: 'thinking' | 'task', on: boolean): void;
+  /** `notify_reply`: the answer as a notification, unless the chat is in front. */
+  notify(text: string): void;
   /** Where a control of the mail app is on the screen, from 0 to 1000 across it. */
   pointOf(target: TargetName): { x: number; y: number };
   /** `connect_subscription`: the browser opens on the account's sign-in page; resolves once signed in. */

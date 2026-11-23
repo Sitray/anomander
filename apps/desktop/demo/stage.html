@@ -36,6 +36,17 @@
           </div>
         </div>
         <iframe id="notch-window" src="./notch.html" title="Notch notice" tabindex="-1"></iframe>
+        <!-- A notification of an answer, as macOS shows it (`notify_reply` of `lib.rs`). -->
+        <div id="banner" data-on="false" aria-hidden="true">
+          <span class="banner-icon">
+            <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" />
+              <circle cx="8" cy="8" r="2.5" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="banner-text"><b>ANOMANDER</b><span id="banner-body"></span></span>
+          <span class="banner-when">now</span>
+        </div>
 
         <div id="mail" class="win" data-state="0" hidden>
           <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span class="title">Mail</span></div>

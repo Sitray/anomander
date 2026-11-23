@@ -25,7 +25,15 @@ import {
   type SubscriptionsView,
 } from '../src/shell.ts';
 import { strings } from '../src/strings.ts';
-import { EXPENSE, MAIL, NOTION, SERVER, TARGETS, type TargetName } from './fake-data.ts';
+import {
+  EXPENSE,
+  MAIL,
+  NOTION,
+  SERVER,
+  SPENDING,
+  TARGETS,
+  type TargetName,
+} from './fake-data.ts';
 import './stage-hooks.ts';
 
 const stage = window.parent === window ? undefined : window.parent.demoStage;
@@ -202,6 +210,7 @@ mockIPC(
         stage?.working('task', (payload as { running: boolean }).running);
         return undefined;
       case 'notify_reply':
+        stage?.notify((payload as { text: string }).text);
         return undefined;
       default:
         throw `unknown command: ${command}`;
@@ -281,6 +290,10 @@ const answerTo = (request: ChatRequest): Answer => {
   if (text.includes('invoice')) {
     // DK-11: the tool is in the server's read-only list, so the call is made without asking.
     return { afterMs: 1900, text: SERVER.answer };
+  }
+  if (text.includes('spend')) {
+    // Long enough for the principal to go back to another app before it comes.
+    return { afterMs: 3200, text: SPENDING };
   }
   if (request.type === 'text' && text.includes('draft')) {
     // DK-13: the daemon announces the way and the window starts it.

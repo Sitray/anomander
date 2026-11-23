@@ -146,6 +146,13 @@ const showApp = async (): Promise<void> => {
   await tween(320, (t) => placeApp(at, mix(0.965, 1, t), t), ease.out);
 };
 
+/** The principal clicks another window: the chat stays on screen, out of focus. */
+const sendAppBack = (): void => {
+  appInFront = false;
+  appWindow.dataset.front = 'false';
+  mail.dataset.front = 'true';
+};
+
 const hideApp = async (): Promise<void> => {
   if (!appInFront) return;
   appInFront = false;
@@ -434,7 +441,7 @@ const perform = async (action: ComputerAction): Promise<string> => {
     const typed = $('#mail-typed');
     for (let length = 1; length <= action.text.length; length += 1) {
       typed.textContent = action.text.slice(0, length);
-      await wait(17);
+      await wait(30);
     }
     setMail(2);
   }
@@ -485,6 +492,23 @@ const working: StageHooks['working'] = (signal, on) => {
   }, 2400);
 };
 
+// ---------- A notification of an answer: `notify_reply` of `lib.rs` ----------
+
+const banner = $('#banner');
+/** Called when a notification shows, so the director can look at it. */
+let onNotify: () => void = () => {};
+
+/** The shell notifies an answer only when the chat is not in front; macOS keeps it a few seconds. */
+const notify: StageHooks['notify'] = (text) => {
+  if (appInFront) return;
+  $('#banner-body').textContent = text.split(/\s+/).join(' ');
+  banner.dataset.on = 'true';
+  onNotify();
+  setTimeout(() => {
+    banner.dataset.on = 'false';
+  }, 6500);
+};
+
 // ---------- The browser a subscription login opens ----------
 
 const browser = $('#browser');
@@ -523,6 +547,7 @@ window.demoStage = {
     return still();
   },
   perform,
+  notify,
   reveal: () => void showApp(),
   working,
   pointOf: (target) => {
@@ -563,7 +588,9 @@ const DESK: Shot = { fx: 727, fy: 0, zoom: 1.2, vx: VIEW.width / 2, vy: 0 };
 /** The browser of a subscription login, with the app's window beside it. */
 const SIGN_IN: Shot = { fx: 880, fy: 330, zoom: 1.3, vx: 1120, vy: VIEW.height / 2 };
 /** The notch and what drops from it. */
-const NOTCH: Shot = { fx: 720, fy: 0, zoom: 1.7, vx: VIEW.width / 2, vy: 0 };
+const NOTCH: Shot = { fx: 720, fy: 0, zoom: 3.4, vx: VIEW.width / 2, vy: 0 };
+/** The top of the screen from the notch to the notification in the corner. */
+const TOP: Shot = { fx: 1045, fy: 0, zoom: 2.25, vx: VIEW.width / 2, vy: 0 };
 
 const scene = (name: string): void => {
   window.__demoScene = name;
@@ -797,7 +824,7 @@ const film = async (): Promise<void> => {
 
   // 9. A task on the computer: routine steps go, the step of care waits.
   scene('computer');
-  void tell('On your Mac', 'It works in your apps,', 'step by step.');
+  void tell('Computer control', 'It uses your Mac', 'for you.');
   await hideApp();
   mail.style.opacity = '0';
   mail.hidden = false;
@@ -812,12 +839,22 @@ const film = async (): Promise<void> => {
   await say(SAID.computer);
   // The app goes away and the routine steps run; it comes back with the step of care.
   await until(() => !appInFront, 'the app to get out of the way');
-  speed(2);
+  void tell('Computer control', 'It moves the pointer', 'and types, like you.');
+  const desk = boxOnScreen(mail);
+  void moveCamera(
+    {
+      fx: desk.x + desk.width / 2,
+      fy: desk.y + desk.height / 2,
+      zoom: 1.75,
+      vx: 1130,
+      vy: VIEW.height / 2 - 30,
+    },
+    1100,
+  );
   const care = await until(
     () => appInFront && lastChoice(strings.chat.computerAllow),
     'the step of care',
   );
-  speed(1);
   await wait(500);
   void tell('Careful steps', 'Before it sends,', 'it asks.');
   await moveCamera(
@@ -849,7 +886,27 @@ const film = async (): Promise<void> => {
   await until(() => dropped, 'the end of the task');
   await wait(2700);
 
-  // 11. The bare wallpaper again, the mark and one line.
+  // 11. Behind the chat's back: the principal asks and goes back to the mail; the answer comes as a
+  // notification, and the notch says it is over.
+  scene('notify');
+  void tell('Notifications', 'Ask, and get on', 'with your work.');
+  await moveCamera(DESK, 900);
+  answers = botMessages().length;
+  await say(SAID.spending);
+  await wait(450);
+  let notified = false;
+  onNotify = () => {
+    notified = true;
+  };
+  await movePointer({ x: 520, y: 300 }, 700);
+  await wait(120);
+  await press(sendAppBack);
+  await moveCamera(TOP, 1100);
+  await until(() => notified, 'the notification');
+  void tell('Notifications', 'The answer', 'comes to you.');
+  await wait(4200);
+
+  // 12. The bare wallpaper again, the mark and one line.
   scene('end');
   beat.dataset.on = 'false';
   cameraElement.dataset.off = 'true';
