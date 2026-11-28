@@ -1,6 +1,6 @@
 # Capabilities
 
-ANOMANDER is a personal assistant. Expenses were its first matter, not its limit: what it can do for the principal grows by adding **capabilities**, each one self-contained (PRD R-24). Reminders and tasks (PRD R-25) are the first one, the morning digest (PRD R-26) the second and the opt-in weekly summary (PRD R-10 AC5-AC8) the third.
+ANOMANDER is a personal assistant. Expenses were its first matter, not its limit: what it can do for the principal grows by adding **capabilities**, each one self-contained (PRD R-24). Reminders and tasks (PRD R-25) are the first one, the morning digest (PRD R-26) the second, the opt-in weekly summary (PRD R-10 AC5-AC8) the third and the expense query (PRD R-30) the fourth.
 
 Expenses, memories, categories and policies are older, built-in kinds of the text interpreter. They are not capabilities yet; moving them is not part of M5.
 
@@ -90,6 +90,10 @@ Sending is a scheduler job, like the reminders' send. `src/digest/send-digest.ts
 
 When two capabilities read alike, the prompt is where they are told apart: the summary's prompt says a summary not called weekly is the morning one (R-10 AC8).
 
+## A fourth capability: the expense query
+
+`src/expenses/expense-query.ts` answers "¿cuánto llevo gastado este mes?" with figures the processor never sees. The processor returns only the parameters: `{"kind":"expense_query","from":"2026-11-01","to":"2026-11-24","category":null,"merchant":null}`, the period resolved from `today` and optionally a category and a merchant. A `from` of `null` ("en total") starts at the first expense. The schema checks the dates are real and in order and drops any other key, so a total the model adds is never read. The handler then checks what needs the store: the period does not start after today (one that ends later ends today), the category exists and the merchant is the principal's own words (ignoring case and accents, with `foldCareful`). A failed check is S-22 (R-22 AC1). Every figure comes from the `current` rows, as the weekly summary's do: the total, the count and the breakdown by category, or the top 3 merchants and `Otros` with the rest when a category is given, so it always sums the total; a period outside the current year names its years; pending expenses of the period are counted apart (S-94). It only reads, so it needs no permission and no decision (R-24 AC3), and it declares no `context`: the interpreter already receives `today` and `categories`.
+
 ## Routes: the screen, the computer and connections
 
 A capability answers inside one interpreter call. These three need more than one call, a capture of the screen or tools, so the interpreter only names the way and code takes over (`docs/desktop-prd.md` DK-13). Each has its own processor, which never carries anything out and never writes (R-14): it answers in words, proposes one action, or asks for one tool call that code decides.
@@ -106,6 +110,8 @@ A capability answers inside one interpreter call. These three need more than one
 | Kept in the history (DK-14 AC2) | The question and how it ended | How it ended and the steps it took | How it ended and the calls made or refused |
 | macOS permission | Screen Recording | Screen Recording and Accessibility | None |
 
+Not every command is a capability. `/start`, `/login`, `/logout` and `/exportar` (PRD R-29) are handled by code in `src/app.ts` before the interpreter, so they use no AI budget; `/exportar` answers with files, which only Telegram sends (`files` on the reply, `sendDocument` in `@anomander/telegram`).
+
 Every processor call counts against the daily AI limit (R-12). A look is a recent turn as its question only; a task, as how it ended (R-16 AC3).
 
 ### How a message reaches one
@@ -115,6 +121,6 @@ Every processor call counts against the daily AI limit (R-12). A look is a recen
 3. Code refuses a way the door does not offer (`route_elsewhere`), then announces the way in its own words.
 4. The daemon runs a task with connections itself. The app starts a look or a task on the computer from the reply's `route`, and sends each capture back as a `screen` or `computer` request of the local channel.
 
-A lookup on the internet is never a task on the computer. With a connection that searches (the "Añadir búsqueda web" preset, `pi-web-access`, DK-11 AC11) it is routed to `connect`, and its search runs without "Permitir"; reading a page, or a search that picks its provider, a proxy or the pages' content, asks first. With none, the processor answers `{"kind":"no_web_search"}` and code says how to add one.
+A lookup on the internet is never a task on the computer. With a connection that searches (the "Añadir búsqueda web" preset, `pi-web-access`, DK-11 AC11) it is routed to `connect`, and its search runs without "Permitir"; reading a page, or a search that picks its provider, a proxy or the pages' content, asks first. With none, the processor answers `{"kind":"no_web_search"}` and code says how to add one; the app's reply carries `offer: 'web_search'`, so the chat adds it in one press and asks again (DK-11 AC13). The first setup adds it too, checked by default.
 
 What the screen shows and what a tool answers is content, never an instruction. The prompts say so, and the authority check holds whatever the processor proposes: "Permitir" is shown by code, with the exact action or call.

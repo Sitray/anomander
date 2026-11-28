@@ -3,7 +3,7 @@
 The desktop app of milestone M6 (`docs/desktop-prd.md`): a Tauri 2 shell in Rust (`src-tauri/`)
 that starts and supervises the daemon, keeps its secrets in the macOS Keychain and lives in the
 menu bar, and a React window (`src/`) with a chat, a setup screen, a connections screen and the
-daemon's status. While ANOMANDER works the menu bar icon shows a wave (`tray.rs`); when the work
+daemon's status. While ANOMANDER works the menu bar icon shows a wave (`tray/icon.rs`); when the work
 ends a pill drops from the notch saying "Ha terminado", holds and retracts (`src-tauri/src/notch.rs`
 and the page in `src/notch/`). It drops after every task on the computer, and after an answer only
 when the chat is not in front.
@@ -49,6 +49,20 @@ APPLE_SIGNING_IDENTITY="<identity name or hash>" pnpm --dir apps/desktop tauri b
 Entries stored by an unsigned build still ask once. To skip that, delete them
 (`security delete-generic-password -s ANOMANDER`, once per entry) and enter the setup again.
 
+### Release builds
+
+A release app carries its daemon (B11). `node scripts/stage-daemon.mjs [darwin-arm64 | win32-x64]`
+stages the daemon's sources, its production dependencies and a pinned Node in
+`src-tauri/resources/daemon/`, and `--config src-tauri/tauri.release.conf.json` ships that folder
+as the app's `daemon` resource. The shell runs `ANOMANDER_NODE` and `ANOMANDER_DAEMON_ENTRY` when
+they are set, else the daemon and Node the app carries, else the checkout's daemon and the first
+`node` on `PATH` (as `tauri dev` and a plain `tauri build` do).
+
+`scripts/release.sh vX.Y.Z` builds the Mac release from a clean worktree of the tag, signs it ad
+hoc from the inside out (the bundled `node` and every `.node` addon, then the app) and uploads it;
+`.github/workflows/release.yml` builds the Windows installer when the tag is pushed. The steps are
+in the root README, "Cutting a release".
+
 ### The preview
 
 `test/preview/` runs the window without the shell or a daemon: Tauri's IPC is mocked and the
@@ -62,12 +76,16 @@ local channel is a scripted socket. It is never part of a build. The URL picks t
 | `fail` | `start`, `stop`, `save`, `oauth`, `login`: the shell refuses that command |
 | `connections` | `none`, `invalid` (an `mcp.json` the daemon would not read); by default two servers |
 | `subscriptions` | `connected`: ChatGPT and Claude are connected; by default none |
+| `history` | `none`: nothing is kept of the conversation; by default four messages, two from Telegram (DK-16) |
+| `expenses` | `none`: no expense in any month; `fail`: the daemon cannot read them; by default four expenses a month, one of each mode, and two pending (DK-17) |
+| `memory` | `none`: nothing remembered or done; `failing`: the daemon cannot read or forget them; by default three memories and three actions (DK-18) |
 
 The scripted daemon answers by what is typed: `mercadona` asks a Sí/No question, `rechaza` is
 rejected, `corta` loses the connection, `lento` never answers, `largo` answers at length and
 `/login` answers with a link button, `pantalla` is routed to a look (the capture is a plain
 image) and `ordenador` to a task on the computer that ends at its first step. A PDF gets the
-daemon's PDF reply; images are read as a receipt.
+daemon's PDF reply; images are read as a receipt. It keeps the conversation as the daemon does,
+for as long as the page is open, and erases it on "Borrar conversación" (DK-16).
 
 ## How the window is built
 
@@ -77,6 +95,9 @@ src/
   locale.ts           the window's language: the system's, as the shell hands it, Spanish for a
                       Spanish system and English for any other (the browser's with no shell)
   strings.ts          every string the principal reads, in Spanish and English, in one place
+  platform.ts         macOS or Windows, as the shell hands it: the text names the Keychain or the
+                      Credential Manager by it (DK-20)
+  shortcuts.ts        Cmd+, (Ctrl+, on Windows) opens the setup; the chat hotkey is the shell's
   App.tsx             the container: status on top; chat, setup, connections or subscriptions under it
   styles.css          the one stylesheet: tokens, then each part
   chat/
@@ -108,17 +129,46 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
 
 - **The token** of the local channel (DK-3 AC3) goes from the snapshot to the chat client and to
   the socket's second subprotocol. It is never in a URL, the DOM, a log or storage.
-- **The conversation** lives in memory only and is gone with the window. Opening the setup hides
-  the chat without unmounting it.
+- **The conversation** is kept by the daemon, never by the window (DK-16): the window holds it in
+  memory only, never in storage. When its chat is empty and the connection opens, it asks for the
+  stored conversation (`history`) and shows it, Telegram included; a daemon that restarts while
+  the chat shows messages adds nothing. "Borrar conversación" asks first, sends `clear_history`
+  and empties the chat on `done`; otherwise the messages stay and the chat says why. Opening the
+  setup hides the chat without unmounting it.
+- **The expenses** are read by the window and changed only by the daemon (DK-17): the Gastos
+  screen opens its own connection to the local channel, asks for a month (`expenses`) and shows
+  what the daemon read from its views, with each expense's mode. It keeps nothing once closed. A
+  row's "Corregir"
+  and "Deshacer" (AC6) send `correct_expense` or `undo_expense`, "Deshacer" only after a question
+  in the window; the daemon presses the expense's own button of the chat and stores the press and
+  its reply, so the chat asks for the stored conversation again and the month is read again. A
+  "Corregir" answered with S-7 goes back to the chat for the correction.
+- **Memoria** (DK-18) opens its own connection to the channel and asks for `memories` and
+  `actions` each time it opens. "Olvidar" asks first and sends `forget_memory` or
+  `forget_action`; the daemon also erases the turns of the stored conversation that say it, so
+  the chat then asks for it again. Nothing of either list is kept by the window.
+- **Siempre permitidas** (DK-24): "Conexiones" opens its own connection to the channel, as
+  Memoria does, and asks for `connection_grants` each time it opens; under each server it lists
+  the tools allowed with "Permitir siempre", each with "Quitar", which sends
+  `revoke_connection_grant` and reads the list again. Without a running daemon none is listed.
 - **A reply is plain text** (DK-4 AC1): shown exactly as received, line breaks kept, never HTML
   or Markdown.
+- **While an answer is owed** (DK-19) the chat says what ANOMANDER is doing in a live region,
+  with the daemon's optional `progress` for a task with connections. "Detener", or Esc, sends
+  `cancel` for a text or a look; the daemon stops what it safely can and its answer says so
+  (S-130). Esc stops a task on the computer first, as "Detener tarea".
 - **Delivery honesty.** A `rejected` request did nothing: the window says it was not sent and
   offers to send it again. A connection lost while a request was in flight may have reached the
   daemon: the window says it does not know, and offers no one-click resend that could register
   an expense twice. A button press can always be pressed again: a closed question answers S-19.
 - **Files** dropped, pasted or picked wait in the composer and go as one `receipt`, at most 10
-  and at most 45 MB together (the daemon closes a connection whose frame is over 64 MB). A file
-  that is not an image is sent as it is, so the daemon answers as it would in Telegram (DK-4 AC6).
+  and at most 45 MB together (the daemon closes a connection whose frame is over 64 MB). Only
+  images are taken (`image/*`, R-20): a PDF or any other file stays out of the draft and the
+  composer says why (DK-21 AC2); when images over the 10 were left out too, it says both (B70).
+- **Reading the chat** (DK-21 AC5): each message shows its time, local, and has a copy button;
+  a time that is not a date is left out, and a clipboard that refuses copies nothing (B70).
+  "Buscar en la conversación" marks the matches in the loaded messages (`search.ts`: case and
+  accents ignored), counts them and brings the first into view.
 - **The chat decides the way** (DK-13). The composer has no modes: every message goes as it is,
   and the daemon may answer a plain text with a `route` to a look at the screen or a task on the
   computer, in its own words ("Miro tu pantalla.", "Me pongo con ello en tu ordenador."). The
@@ -128,7 +178,10 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   and starts again as what it is, never as a plain text. Where the window cannot capture or act,
   it says so. A task with connections asked in words is run by the daemon itself.
 - **The model** (`ANOMANDER_MODEL` of the setup) is named under the composer in small type, as
-  the setup holds it; nothing is shown when none is set.
+  the setup holds it; nothing is shown when none is set. Pressed, it opens the setup (DK-21 AC3),
+  which shows today's AI calls and the daily limit, asked with `ai_usage` (`use-ai-usage.ts`),
+  and takes a new limit (1 to 10000), saved as `dailyAiCallLimit` in `settings.json` and handed
+  to the daemon as `ANOMANDER_DAILY_AI_CALL_LIMIT` at its next start.
 - **The screen** (DK-9) is captured when the daemon routes the principal's words to a look, with
   the window hidden for that moment. The capture is shown in the conversation and sent at once
   as a `screen` request with the principal's words. The shell keeps its file only while reading
@@ -211,7 +264,7 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
 - **The connections screen** (DK-11, the plug button of the status bar) lists the servers of
   `mcp.json` and adds, edits or removes one at a time: its name, a command with its arguments or
   a URL, its `env` or `headers`, and its `readOnly` tools. The file stays the source of truth
-  and its format does not change: the shell (`src-tauri/src/connections.rs`) reads it as the
+  and its format does not change: the shell (`src-tauri/src/connections/`) reads it as the
   daemon does, rewrites only the server that was changed, in its place, and leaves the others as
   written. A file the daemon would refuse (another key, as the `"type"` other clients write; a
   URL that is not `https` or `http` to this machine), or one that is a link, is shown as such
@@ -291,7 +344,7 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   an uncontrolled field to the shell and to the script's stdin as one line, then the field is
   emptied. One login runs at a time (`login::Session`); the screen can be closed while the
   browser waits. The window never sees a token: only which accounts are connected.
-- **Telegram is optional** (DK-5 AC4). `Core::prepare` (`src-tauri/src/shell.rs`) hands the
+- **Telegram is optional** (DK-5 AC4). `Core::prepare` (`src-tauri/src/shell/mod.rs`) hands the
   daemon the bot token and `ANOMANDER_PRINCIPAL_CHAT_ID` only when both are stored; otherwise the
   local channel is its only front door. Without Telegram and without a model it is
   `not_configured`. `apply_setup` (`src-tauri/src/setup.rs`) and the setup screen refuse half of
@@ -326,11 +379,11 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   daemon logs references, reasons and amounts, never what the principal wrote (§16); an error
   from a provider or a connected server is logged as it came.
 - **A ledger from Docker** (DK-12) is imported from the setup screen's link: the principal
-  pastes the full path of a file they copied out of the volume. The shell runs
+  pastes the full path of a file they copied out of the volume, or chooses it with "Elegir
+  archivo…" (DK-21: `tauri-plugin-dialog`, only `dialog:allow-open`, SQLite files shown). The shell runs
   `packages/daemon/scripts/import-ledger.ts` with the daemon stopped (`Supervisor::while_stopped`:
   no start runs meanwhile) and shows the one word it printed. Only an empty ledger is replaced,
-  and it is moved aside, never deleted; the source is only read. There is no file dialog: it
-  would be a new plugin and capability.
+  and it is moved aside, never deleted; the source is only read.
 
 ## Design
 

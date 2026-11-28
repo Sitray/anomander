@@ -10,12 +10,27 @@
 //   &fail=start|stop|save|oauth|login                     that command is refused
 //   &connections=none|invalid                             (default: two servers)
 //   &subscriptions=none|connected                         (default: none; connected: ChatGPT and Claude)
+//   &history=none                                         nothing kept of the conversation (DK-16)
+//   &expenses=none|fail                                   no expense in any month, or the daemon fails to read them (DK-17)
+//   &memory=none|failing                                  nothing remembered or done, or the store fails (DK-18)
 //
 // The scripted daemon answers by what is typed: "mercadona" asks a Sí/No question, "rechaza" is
 // rejected, "corta" loses the connection, "lento" never answers, "largo" answers at length,
 // "/login" answers with a link button, "pantalla" is routed to a look and "ordenador" to a task
-// on the computer (DK-13); a PDF gets S-18 and images are read as a receipt.
-import type { ChatButton, ChatReply, ChatRequest } from '@anomander/protocol';
+// on the computer (DK-13); a PDF gets S-18 and images are read as a receipt. It keeps the
+// conversation as the daemon does, starting with some of it, Telegram included (DK-16).
+import {
+  type ChatAction,
+  type ChatButton,
+  type ChatEvent,
+  type ChatExpenses,
+  type ChatMemory,
+  type ChatReply,
+  type ChatRequest,
+  type ChatStoredMessage,
+  HISTORY_LIMIT,
+  strings,
+} from '@anomander/protocol';
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import {
@@ -109,6 +124,8 @@ const saveSetup = (input: SetupInput): Snapshot => {
     model: input.model === '' ? null : input.model,
     visionModel: input.visionModel === '' ? null : input.visionModel,
     providerKeys: [...providerKeys],
+    timeZone: input.timeZone === '' ? null : input.timeZone,
+    currency: input.currency === '' ? null : input.currency,
   };
   const ready = setup.hasTelegramBotToken && setup.principalChatId !== null;
   snapshot = {
@@ -193,6 +210,10 @@ mockIPC(
         return screenCapture();
       case 'reveal':
       case 'set_task_running':
+        return undefined;
+      // B25: a browser page stands in for the principal's browser.
+      case 'open_link':
+        window.open((payload as { url: string }).url, '_blank', 'noopener');
         return undefined;
       // DK-15: the subscription logins. ChatGPT opens the browser and waits for a pasted address
       // (or 6 seconds); Kimi Code shows a device code. `fail=login` shows a failure.
@@ -309,7 +330,27 @@ type Answer =
   | 'drop'
   | 'never';
 
-const answerTo = (request: ChatRequest): Answer => {
+/** The requests the daemon answers by what was said; the stored conversation is apart. */
+type Said = Exclude<
+  ChatRequest,
+  {
+    type:
+      | 'history'
+      | 'clear_history'
+      | 'expenses'
+      | 'memories'
+      | 'forget_memory'
+      | 'actions'
+      | 'forget_action'
+      | 'ai_usage'
+      | 'connection_grants'
+      | 'revoke_connection_grant'
+      | 'probe_model'
+      | 'cancel';
+  }
+>;
+
+const answerTo = (request: Said): Answer => {
   if (request.type === 'button') {
     if (closed.has(request.channelRef)) return { text: 'Esa pregunta ya no está abierta.' };
     closed.add(request.channelRef);
@@ -326,6 +367,15 @@ const answerTo = (request: ChatRequest): Answer => {
       return { text: 'De momento solo entiendo texto y fotos de tickets.' };
     }
     return { text: 'Apuntado: 47,85 € en Mercadona, supermercado, 12 líneas.' };
+  }
+  // DK-17 AC6: a row's "Deshacer" and "Corregir", answered as the expense's buttons in the chat.
+  if (request.type === 'undo_expense' || request.type === 'correct_expense') {
+    const row = `expense:${request.expenseId}`;
+    if (closed.has(row)) return { text: 'Esa pregunta ya no está abierta.' };
+    if (request.type === 'correct_expense')
+      return { text: '¿Qué cambio? Escríbelo, por ejemplo: total 28,40' };
+    closed.add(row);
+    return { text: 'Deshecho: he quitado 23,00 € de tus gastos.' };
   }
   if (request.type === 'screen') return { text: 'Veo una pantalla de un solo color.' };
   if (request.type === 'computer') return { text: 'En esta vista previa no toco nada. Hecho.' };
@@ -358,6 +408,199 @@ const answerTo = (request: ChatRequest): Answer => {
   return { text: 'Apuntado: 23,00 € en restaurantes.' };
 };
 
+// DK-17: the expenses of a month, as the daemon reads them from its views: some in this month and
+// the previous one, every mode, and two pending apart.
+const thisMonth = new Date().toISOString().slice(0, 7);
+const expensesOf = (month: string): Omit<ChatExpenses, 'inReplyTo'> => {
+  const shown =
+    params.get('expenses') === 'none' || month < '2026-01'
+      ? []
+      : [
+          {
+            day: '02',
+            merchant: null,
+            category: 'restaurantes',
+            basis: 'inferred',
+            cents: 2300,
+            mode: 'declared',
+          },
+          {
+            day: '05',
+            merchant: 'Mercadona',
+            category: 'supermercado',
+            basis: 'policy',
+            cents: 4785,
+            mode: 'corroborated',
+            lines: 12,
+          },
+          {
+            day: '11',
+            merchant: 'Café Sol',
+            category: 'restaurantes',
+            basis: 'inferred',
+            cents: 320,
+            mode: 'inferred',
+            lines: 2,
+          },
+          {
+            day: '18',
+            merchant: 'Lidl',
+            category: null,
+            basis: null,
+            cents: 1599,
+            mode: 'confirmed',
+            lines: 4,
+          },
+        ].map((row, index) => ({
+          id: index + 1,
+          date: `${month}-${row.day}`,
+          merchant: row.merchant,
+          category: row.category,
+          totalCents: row.cents,
+          currency: 'EUR',
+          mode: row.mode as ChatExpenses['expenses'][number]['mode'],
+          categoryMode: row.basis as ChatExpenses['expenses'][number]['categoryMode'],
+          origin: row.lines === undefined ? ('text' as const) : ('receipt' as const),
+          lines: row.lines ?? 0,
+        }));
+  return {
+    type: 'expenses',
+    month,
+    expenses: shown,
+    totals: [{ cents: shown.reduce((sum, row) => sum + row.totalCents, 0), currency: 'EUR' }],
+    pending: { count: 2, totals: [{ cents: 1500, currency: 'EUR' }] },
+  };
+};
+
+// DK-16: the stored conversation, from both doors; gone with the page, unlike the daemon's.
+const at = (minutesAgo: number): string => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+let kept: ChatStoredMessage[] =
+  params.get('history') === 'none'
+    ? []
+    : [
+        {
+          id: 1,
+          from: 'principal',
+          door: 'telegram',
+          text: '40 € mercadona',
+          buttons: [],
+          channelRef: null,
+          at: at(90),
+        },
+        {
+          id: 2,
+          from: 'anomander',
+          door: 'telegram',
+          text: 'Apuntado: 40,00 € en Mercadona, supermercado.\n¿Mercadona siempre es supermercado?',
+          buttons: YES_NO,
+          channelRef: 'telegram:4242:17',
+          at: at(90),
+        },
+        {
+          id: 3,
+          from: 'principal',
+          door: 'app',
+          text: '[foto de ticket] cena',
+          buttons: [],
+          channelRef: null,
+          at: at(30),
+        },
+        {
+          id: 4,
+          from: 'anomander',
+          door: 'app',
+          text: 'Apuntado: 47,85 € en Mercadona, supermercado, 12 líneas.',
+          buttons: [],
+          channelRef: 'desktop:stored-4',
+          at: at(30),
+        },
+      ];
+let lastKept = kept.length;
+
+const keep = (message: Omit<ChatStoredMessage, 'id' | 'door' | 'at'>): void => {
+  lastKept += 1;
+  kept.push({ ...message, id: lastKept, door: 'app', at: new Date().toISOString() });
+};
+
+// DK-18: what the daemon remembers and what it did, as the window's "Memoria" lists them.
+const memoryScene = params.get('memory');
+let memories: ChatMemory[] =
+  memoryScene === 'none'
+    ? []
+    : [
+        { id: 3, text: 'Se llama Eric', mode: 'declared' },
+        { id: 7, text: 'Es vegetariano', mode: 'declared' },
+        { id: 9, text: 'Suele cenar fuera los viernes', mode: 'inferred' },
+      ];
+let actions: ChatAction[] =
+  memoryScene === 'none'
+    ? []
+    : [
+        {
+          id: 12,
+          what: 'computer',
+          door: 'app',
+          task: 'Envía a Marta el resumen de gastos de noviembre',
+          outcome: 'done',
+          at: at(45),
+        },
+        {
+          id: 11,
+          what: 'screen',
+          door: 'app',
+          task: '¿Qué pone en este correo?',
+          outcome: 'answer',
+          at: at(60 * 26),
+        },
+        {
+          id: 10,
+          what: 'connect',
+          door: 'telegram',
+          task: 'Busca vuelos a Lisboa para el viernes',
+          outcome: 'stopped',
+          at: at(60 * 50),
+        },
+      ];
+
+const MEMORY_REQUESTS = ['memories', 'actions', 'forget_memory', 'forget_action'] as const;
+type MemoryRequest = ChatRequest & { type: (typeof MEMORY_REQUESTS)[number] };
+const isMemoryRequest = (request: ChatRequest): request is MemoryRequest =>
+  MEMORY_REQUESTS.some((type) => type === request.type);
+
+/** DK-18: the answer to a request of the window's "Memoria". */
+const memoryAnswer = (request: MemoryRequest): ChatEvent => {
+  if (memoryScene === 'failing') {
+    return {
+      type: 'reply',
+      inReplyTo: request.id,
+      channelRef: 'desktop:failing',
+      text: 'Algo ha fallado al procesar tu mensaje.',
+      buttons: [],
+      sentAt: new Date().toISOString(),
+    };
+  }
+  switch (request.type) {
+    case 'memories':
+      return { type: 'memories', inReplyTo: request.id, memories };
+    case 'actions':
+      return { type: 'actions', inReplyTo: request.id, actions };
+    case 'forget_memory':
+      memories = memories.filter(({ id }) => id !== request.memoryId);
+      return { type: 'done', inReplyTo: request.id };
+    case 'forget_action':
+      actions = actions.filter(({ id }) => id !== request.actionId);
+      return { type: 'done', inReplyTo: request.id };
+  }
+};
+
+/** What the daemon keeps of a request: its words, never an image. */
+const wordsOf = (request: ChatRequest): string | null => {
+  if (request.type === 'text') return request.text;
+  if (request.type === 'receipt') return `[foto de ticket] ${request.caption ?? ''}`.trim();
+  if (request.type === 'button') return `[botón: ${request.data}]`;
+  return null;
+};
+
 class ScriptedSocket extends FakeWebSocket {
   constructor(url: string | URL, protocols?: string | string[]) {
     super(url, protocols);
@@ -367,18 +610,89 @@ class ScriptedSocket extends FakeWebSocket {
   override send(data: string): void {
     super.send(data);
     const request = JSON.parse(data) as ChatRequest;
+    if (isMemoryRequest(request)) {
+      setTimeout(() => this.receive(memoryAnswer(request)), 300);
+      return;
+    }
+    // DK-21: today's AI calls, for the setup.
+    if (request.type === 'ai_usage') {
+      setTimeout(
+        () => this.receive({ type: 'ai_usage', inReplyTo: request.id, calls: 12, limit: 200 }),
+        300,
+      );
+      return;
+    }
+    if (request.type === 'expenses') {
+      setTimeout(() => {
+        if (params.get('expenses') === 'fail') {
+          this.receive({
+            type: 'reply',
+            inReplyTo: request.id,
+            channelRef: `desktop:${crypto.randomUUID()}`,
+            text: strings.processingFailed(),
+            buttons: [],
+            sentAt: new Date().toISOString(),
+          });
+        } else {
+          this.receive({ ...expensesOf(request.month ?? thisMonth), inReplyTo: request.id });
+        }
+      }, 300);
+      return;
+    }
+    // DK-19: the preview never holds a turn it could stop.
+    if (request.type === 'cancel') {
+      this.receive({ type: 'done', inReplyTo: request.id });
+      return;
+    }
+    // DK-24: the preview grants nothing, so it lists none and every "Quitar" is done.
+    if (request.type === 'connection_grants' || request.type === 'revoke_connection_grant') {
+      setTimeout(() => {
+        this.receive(
+          request.type === 'connection_grants'
+            ? { type: 'connection_grants', inReplyTo: request.id, grants: [] }
+            : { type: 'done', inReplyTo: request.id },
+        );
+      }, 300);
+      return;
+    }
+    // DK-23 AC4: "Probar" in the setup, on its own connection.
+    if (request.type === 'probe_model') {
+      const outcome = params.get('probe') ?? 'ok';
+      setTimeout(
+        () => this.receiveRaw(JSON.stringify({ type: 'probe', inReplyTo: request.id, outcome })),
+        700,
+      );
+      return;
+    }
+    if (request.type === 'history' || request.type === 'clear_history') {
+      setTimeout(() => {
+        if (request.type === 'clear_history') {
+          kept = [];
+          this.receive({ type: 'done', inReplyTo: request.id });
+        } else {
+          const messages = kept.slice(-HISTORY_LIMIT);
+          this.receive({ type: 'history', inReplyTo: request.id, messages });
+        }
+      }, 300);
+      return;
+    }
+    const words = wordsOf(request);
+    if (words !== null) keep({ from: 'principal', text: words, buttons: [], channelRef: null });
     const answer = answerTo(request);
     if (answer === 'never') return;
     setTimeout(() => {
       if (answer === 'drop') this.drop();
       else if (answer === 'rejected') this.receive({ type: 'rejected', inReplyTo: request.id });
       else {
+        const channelRef = `desktop:${crypto.randomUUID()}`;
+        const buttons = answer.buttons ?? [];
+        keep({ from: 'anomander', text: answer.text, buttons, channelRef });
         this.receive({
           type: 'reply',
           inReplyTo: request.id,
-          channelRef: `desktop:${crypto.randomUUID()}`,
+          channelRef,
           text: answer.text,
-          buttons: answer.buttons ?? [],
+          buttons,
           ...(answer.route === undefined ? {} : { route: answer.route }),
           sentAt: new Date().toISOString(),
         });
@@ -386,6 +700,9 @@ class ScriptedSocket extends FakeWebSocket {
     }, 700);
   }
 }
+
+// Every frame, `history` included, is answered by the scripted daemon.
+FakeWebSocket.history = null;
 
 // Only the local channel is scripted: Vite's own hot-reload socket stays real.
 window.WebSocket = new Proxy(window.WebSocket, {

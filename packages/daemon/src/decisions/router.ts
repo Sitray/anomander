@@ -2,7 +2,8 @@ import type { TextHandler } from '@anomander/protocol';
 import type Database from 'better-sqlite3';
 import {
   findAwaitingDecision,
-  findDecisionShownIn,
+  findDecisionsShownIn,
+  findUsedCorrectionUndoShownIn,
   reopenStaleAwaiting,
 } from '../store/decisions.ts';
 import type { CorrectionHandler } from './correction.ts';
@@ -27,11 +28,19 @@ export const createTextRouter =
     const takesText = (decision: ReturnType<typeof findAwaitingDecision>) =>
       decision === null ? undefined : corrections[decision.operation];
 
-    // AC2: a Telegram reply to a decision's message corrects that decision.
+    // AC2: a Telegram reply to a decision's message corrects that decision: the one shown there
+    // that takes text, when the message shows more than one (R-7 AC4).
     if (message.replyTo !== undefined) {
-      const decision = findDecisionShownIn(db, message.replyTo);
-      const correct = takesText(decision);
-      if (decision !== null && correct !== undefined) return correct({ decision, message });
+      for (const decision of findDecisionsShownIn(db, message.replyTo)) {
+        const correct = takesText(decision);
+        if (correct !== undefined) return correct({ decision, message });
+      }
+      // B79 (decided by the principal on 2026-11-26: "Corrige el gasto"): a "Corregido…" whose
+      // "Deshacer" was used still shows a recorded expense, so a reply to it corrects it again,
+      // for the 7 days an unused one stays open (B85 (4), R-19 AC2); after them, AC5.
+      const used = findUsedCorrectionUndoShownIn(db, message.replyTo, now());
+      const correct = takesText(used);
+      if (used !== null && correct !== undefined) return correct({ decision: used, message });
     }
     // AC3: otherwise the decision awaiting text takes it.
     const awaiting = findAwaitingDecision(db);

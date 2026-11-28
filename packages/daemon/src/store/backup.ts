@@ -1,70 +1,151 @@
-import { closeSync, fchmodSync, openSync, readdirSync, rmSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type Database from 'better-sqlite3';
 
 // How many backups taken before migrations stay beside the database; older ones are deleted.
 export const KEPT_BACKUPS = 3;
+// How many daily copies (B5) stay beside it, apart from the ones taken before migrations.
+export const KEPT_DAILY_BACKUPS = 7;
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // `20261120T153000Z`: the UTC second, sortable as text.
-const stamp = (at: Date): string => `${at.toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+export const stamp = (at: Date): string => `${at.toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
 
 /**
  * Writes a copy of `db` beside its file, as `<file>.backup-v<version>-<yyyymmddThhmmssZ>`, with
  * mode 600 (§16), then deletes all but the `keep` newest files with that name pattern. Returns
- * the backup's path. Throws, leaving no partial copy, when the copy cannot be written.
+ * the backup's path. Throws, leaving no partial copy, when the copy cannot be written. B54: the
+ * copy is written as `<name>.partial` and renamed once complete, so a daemon killed meanwhile
+ * leaves no file with a backup's name; the next copy deletes what it left.
  */
 export const backupDatabase = (
   db: Database.Database,
   fromVersion: number,
   now: Date,
   keep: number = KEPT_BACKUPS,
+): string => writeBackup(db, `v${fromVersion}`, 'v\\d+', now, keep);
+
+/**
+ * B5: the daily copy, `<file>.backup-daily-<yyyymmddThhmmssZ>`, written as `backupDatabase` writes
+ * its own; only daily copies are pruned to the `keep` newest. Throws as `backupDatabase` does.
+ */
+export const backupDatabaseDaily = (
+  db: Database.Database,
+  now: Date,
+  keep: number = KEPT_DAILY_BACKUPS,
+): string => writeBackup(db, 'daily', 'daily', now, keep);
+
+/**
+ * Whether a daily copy of `db` stamped on the UTC day of `now` is already beside it. A copy
+ * stamped after `now`, by a clock that was once ahead, does not count (B52): it would otherwise
+ * stand for a real day that never got its copy.
+ */
+export const hasDailyBackupOn = (db: Database.Database, now: Date): boolean => {
+  const at = stamp(now);
+  const day = at.slice(0, 8);
+  const pattern = namePattern(basename(db.name), 'daily');
+  return readdirSync(dirname(db.name)).some((name) => {
+    const stamped = pattern.exec(name)?.[1];
+    return stamped?.startsWith(day) && stamped <= at;
+  });
+};
+
+// `<file>.backup-<label>-<stamp>[-n]`, where `label` matches the regular expression `labels`.
+const namePattern = (file: string, labels: string): RegExp =>
+  new RegExp(`^${escapeRegExp(file)}\\.backup-${labels}-(\\d{8}T\\d{6}Z)(?:-(\\d+))?$`);
+
+const writeBackup = (
+  db: Database.Database,
+  label: string,
+  labels: string,
+  now: Date,
+  keep: number,
 ): string => {
   const folder = dirname(db.name);
   const file = basename(db.name);
-  const base = `${file}.backup-v${fromVersion}-${stamp(now)}`;
-  // A second start within the same second gets `-1`, `-2`, … rather than failing.
+  const pattern = namePattern(file, labels);
+  removePartials(folder, pattern);
+  const base = `${file}.backup-${label}-${stamp(now)}`;
+  // A second start within the same second gets `-1`, `-2`, … rather than failing, and so does a
+  // name whose leftover `.partial` could not be deleted.
   let target = join(folder, base);
-  let handle: number | undefined;
-  for (let n = 1; handle === undefined; n += 1) {
-    try {
-      // Created empty with mode 600 first, so the copy is never readable by others.
-      handle = openSync(target, 'wx', 0o600);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      target = join(folder, `${base}-${n}`);
-    }
-  }
+  const taken = (name: string) => existsSync(name) || existsSync(`${name}${PARTIAL}`);
+  for (let n = 1; taken(target); n += 1) target = join(folder, `${base}-${n}`);
+  const partial = `${target}${PARTIAL}`;
+  // Created empty with mode 600 first, so the copy is never readable by others.
+  const handle = openSync(partial, 'wx', 0o600);
   try {
     fchmodSync(handle, 0o600);
   } finally {
     closeSync(handle);
   }
   try {
-    db.prepare('VACUUM INTO ?').run(target);
+    db.prepare('VACUUM INTO ?').run(partial);
+    renameSync(partial, target);
   } catch (error) {
-    rmSync(target, { force: true });
+    for (const suffix of LEFT_BESIDE) rmSync(`${partial}${suffix}`, { force: true });
     throw error;
   }
-  prune(folder, file, keep, basename(target));
+  prune(folder, pattern, keep, basename(target), stamp(now));
   return target;
 };
 
-// Only files named exactly as backups of this database are ever deleted, oldest first, and never
-// `written`, the one just made: older ones stamped by a clock that was once ahead would otherwise
-// sort after it. A failure to delete an old backup does not stop the start.
-const prune = (folder: string, file: string, keep: number, written: string): void => {
-  const pattern = new RegExp(`^${escapeRegExp(file)}\\.backup-v\\d+-(\\d{8}T\\d{6}Z)(?:-(\\d+))?$`);
+// B54: what a copy is written as until it is complete; never a backup's name (`namePattern`).
+const PARTIAL = '.partial';
+
+// What SQLite leaves beside a `.partial` that `VACUUM INTO` was writing: its rollback journal.
+const LEFT_BESIDE = ['', '-journal'];
+
+// The `.partial` files, and their journals, a daemon killed while copying left, of these copies of
+// this database only. A failure to delete one does not stop the copy: it never counts as a backup.
+const removePartials = (folder: string, pattern: RegExp): void => {
+  const leftover = (name: string) =>
+    LEFT_BESIDE.some((suffix) => {
+      const end = `${PARTIAL}${suffix}`;
+      return name.endsWith(end) && pattern.test(name.slice(0, -end.length));
+    });
+  for (const name of readdirSync(folder)) {
+    if (!leftover(name)) continue;
+    try {
+      rmSync(join(folder, name), { force: true });
+    } catch {
+      // Left for the next copy to delete.
+    }
+  }
+};
+
+// Only files named exactly as backups of this database are ever deleted, never `written`, the one
+// just made, and never more than the usual number: all but the `keep - 1` newest of the others.
+// B52: copies stamped after `now` go first, oldest-stamped first: either a clock that was once ahead
+// stamped them, and sorted by stamp they would outlive every real copy, or the clock is now behind
+// and they are the real history, which then loses one copy per run, as it would anyway. A failure
+// to delete an old backup does not stop the start.
+const prune = (
+  folder: string,
+  pattern: RegExp,
+  keep: number,
+  written: string,
+  now: string,
+): void => {
   const found = readdirSync(folder)
     .map((name) => ({ name, match: pattern.exec(name) }))
     .filter((entry) => entry.match !== null && entry.name !== written)
-    .map(({ name, match }) => ({
-      name,
-      at: match?.[1] ?? '',
-      n: Number(match?.[2] ?? 0),
-    }))
-    .sort((a, b) => (a.at === b.at ? a.n - b.n : a.at < b.at ? -1 : 1));
+    .map(({ name, match }) => {
+      const at = match?.[1] ?? '';
+      return { name, at, ahead: at > now, n: Number(match?.[2] ?? 0) };
+    })
+    .sort((a, b) =>
+      a.ahead !== b.ahead ? (a.ahead ? -1 : 1) : a.at === b.at ? a.n - b.n : a.at < b.at ? -1 : 1,
+    );
   for (const { name } of found.slice(0, Math.max(0, found.length - (keep - 1)))) {
     try {
       rmSync(join(folder, name), { force: true });

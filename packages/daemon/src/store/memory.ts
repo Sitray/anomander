@@ -1,4 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type Database from 'better-sqlite3';
+import type { Logger } from '../processor/ports.ts';
+import { forgetTurnsHolding } from './conversation.ts';
 import { insertAssertion } from './expenses.ts';
 
 // Rows of PRD §13 for conversation memory (R-23). Each memory is an assertion about the
@@ -71,6 +74,118 @@ const SELECT_MEMORY_WHERE = `SELECT a.id, t.text, a.mode
   WHERE`;
 const SELECT_MEMORY = `${SELECT_MEMORY_WHERE} ${CURRENT_MEMORY}`;
 
+/** Lowercase, single-spaced and without accents, so a match ignores all three. */
+const folded = (text: string): string => normalize(text).normalize('NFD').replace(/\p{M}/gu, '');
+
+/**
+ * Whether `text` holds `words` as whole words: no letter or digit right before or after them, so
+ * "sí" is not in "así" nor "23" in "123". Ignores case, spacing and accents. Empty words match
+ * nothing.
+ */
+const saysWords = (words: string): ((text: string) => boolean) => {
+  const wanted = folded(words);
+  if (wanted === '') return () => false;
+  const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u');
+  return (text) => pattern.test(folded(text));
+};
+
+/**
+ * A line the daemon wrote for the principal, such as `[botón: Sí]` or `[foto de ticket]`: not
+ * their own words, so a quote is never matched against it.
+ */
+export const isMarkerLine = (text: string): boolean => text.startsWith('[');
+
+/**
+ * DK-18: a phrase of fewer words than this is too common to find a mention of it inside other
+ * words ("sí", "hola"): only a message that is exactly it mentions it.
+ */
+export const MENTION_MIN_WORDS = 3;
+
+const wordsOf = (text: string): string[] => folded(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** DK-18: whether a message holds `phrase` as whole words; `null` for a phrase too short to tell. */
+export const saysPhrase = (phrase: string): ((text: string) => boolean) | null =>
+  wordsOf(phrase).length >= MENTION_MIN_WORDS ? saysWords(phrase) : null;
+
+/** DK-18: whether a message is `phrase` and nothing else, ignoring case, accents and punctuation. */
+export const isExactly = (phrase: string): ((text: string) => boolean) => {
+  const wanted = wordsOf(phrase).join(' ');
+  return (text) => wanted !== '' && wordsOf(text).join(' ') === wanted;
+};
+
+/**
+ * R-23 AC3: erases a replaced memory's text and quote from `memory_texts` and the turns of the
+ * stored conversation (R-16 AC3) where the principal said it, so its old fact is kept nowhere: a
+ * principal's message that holds the quote (their own words, never a marker line) or the text,
+ * and a reply that holds the text, each matched as whole words, ignoring case, spacing and
+ * accents; a matched message takes its turn with it. The rest of the conversation stays. With
+ * `mentioned` (DK-18 AC4), a text or quote of fewer than `MENTION_MIN_WORDS` words takes only a
+ * principal's own message that is exactly it. In the caller's transaction; the caller
+ * checkpoints the WAL after it. Returns how to tell a message that holds those words.
+ */
+const eraseReplacedText = (db: Database.Database, id: number, mentioned = false): TurnHolds => {
+  const row = db
+    .prepare<[number], { text: string; quote: string }>(
+      'SELECT text, quote FROM memory_texts WHERE assertion_id = ?',
+    )
+    .get(id);
+  let holds: TurnHolds = () => false;
+  if (row !== undefined) {
+    const saysText = mentioned ? saysPhrase(row.text) : saysWords(row.text);
+    const saysQuote = mentioned ? saysPhrase(row.quote) : saysWords(row.quote);
+    const isText = isExactly(row.text);
+    const isQuote = isExactly(row.quote);
+    holds = ({ from, text }) => {
+      const own = from === 'principal' && !isMarkerLine(text);
+      const byText = saysText === null ? own && isText(text) : saysText(text);
+      const byQuote = own && (saysQuote === null ? isQuote(text) : saysQuote(text));
+      return byText || byQuote;
+    };
+    forgetTurnsHolding(db, holds);
+  }
+  db.prepare('DELETE FROM memory_texts WHERE assertion_id = ?').run(id);
+  return holds;
+};
+
+/** Whether a message of the stored conversation holds a replaced memory's words. */
+export type TurnHolds = (message: { from: 'principal' | 'anomander'; text: string }) => boolean;
+
+/**
+ * B55, B81 (R-23 AC3): how to tell the words of the memories replaced while one turn is
+ * answered, gathered for that turn only. The message that replaces a memory is stored after it,
+ * with the reply it got (`recentTurns.add`), so the erase above cannot find it; its own turn
+ * asks here (`replacingIn`). A turn stored meanwhile by another door never sees them, and a turn
+ * that fails before it is stored takes them with it.
+ */
+const replacedInTurn = new AsyncLocalStorage<TurnHolds[]>();
+
+/**
+ * B81: runs `answer`, the handler of one turn, and returns its result with the words of every
+ * memory `saveMemory` replaced while it ran, for that turn to be matched against.
+ */
+export const replacingIn = async <T>(
+  answer: () => Promise<T>,
+): Promise<{ result: T; replaced: readonly TurnHolds[] }> => {
+  const replaced: TurnHolds[] = [];
+  const result = await replacedInTurn.run(replaced, answer);
+  return { result, replaced };
+};
+
+/**
+ * B55: whether the turn about to be stored, the principal's `message` and its `reply`, says one
+ * of the memories its own handler `replaced`, so it is not stored.
+ */
+export const turnSaysReplacedMemory = (
+  replaced: readonly TurnHolds[],
+  message: string,
+  reply: string,
+): boolean =>
+  replaced.some(
+    (holds) =>
+      holds({ from: 'principal', text: message }) || holds({ from: 'anomander', text: reply }),
+  );
+
 const isCurrentMemory = (db: Database.Database, id: number): boolean =>
   db
     .prepare<[number]>(`SELECT 1 FROM assertions a WHERE a.id = ? AND ${CURRENT_MEMORY}`)
@@ -81,12 +196,18 @@ const isCurrentMemory = (db: Database.Database, id: number): boolean =>
  * quote in `memory_texts`, in one transaction. It is `declared` by the principal only when the
  * processor says they said it and the quote is in the message; otherwise `inferred` by the
  * processor. When it replaces a current memory, it supersedes it, the old one is `refuted` and
- * its text is erased as a forget erases it (AC6, AC7), so no outdated text is ever kept; a
+ * its text is erased as a forget erases it (AC6, AC7), with the turns of the stored conversation
+ * that hold its text or quote, so no outdated text is ever kept; a
  * `replaces` that names no current memory is ignored and the fact is stored as new. Returns the
- * new memory's id.
+ * new memory's id. A replacement made outside any turn's scope (`replacingIn`) is warned to
+ * `logger`, once, by the fact alone (B83).
  */
-export const saveMemory = (db: Database.Database, capture: MemoryCapture): number => {
-  const { id, replaced } = db.transaction(() => {
+export const saveMemory = (
+  db: Database.Database,
+  capture: MemoryCapture,
+  logger?: Pick<Logger, 'warn'>,
+): number => {
+  const { id, replaced, holds } = db.transaction(() => {
     const declared = capture.said && quotedFrom(capture.quote, capture.message);
     const replaced =
       capture.replaces !== null && isCurrentMemory(db, capture.replaces) ? capture.replaces : null;
@@ -115,12 +236,28 @@ export const saveMemory = (db: Database.Database, capture: MemoryCapture): numbe
       capture.text,
       capture.quote,
     );
+    let holds: TurnHolds | null = null;
     if (replaced !== null) {
       db.prepare("UPDATE assertions SET status = 'refuted' WHERE id = ?").run(replaced);
-      db.prepare('DELETE FROM memory_texts WHERE assertion_id = ?').run(replaced);
+      holds = eraseReplacedText(db, replaced);
     }
-    return { id, replaced };
+    return { id, replaced, holds };
   })();
+  // B81: only the turn this runs in is matched against the old words (`replacingIn`).
+  // B83: with no turn's scope (a caller outside `recordingTurns`, or a handler that lost its
+  // async context) no turn can be matched, so it is said instead of kept silently. There is no
+  // fallback: the door of the turn to come is not known here, and handing the words to whatever
+  // turn is stored next would let them suppress a turn of another door or outlive a turn that
+  // failed, which B81 rules out. Only the fact and the new memory's id are logged (R-23 AC8).
+  if (holds !== null) {
+    const scope = replacedInTurn.getStore();
+    if (scope !== undefined) scope.push(holds);
+    else {
+      logger?.warn('replaced memory not matched against its turn: no turn scope', {
+        memoryId: id,
+      });
+    }
+  }
   // The checkpoint cannot run inside the transaction (see forgetMemories).
   if (replaced !== null) db.pragma('wal_checkpoint(TRUNCATE)');
   return id;
@@ -195,22 +332,47 @@ export const memoryNotesFor = (db: Database.Database, words: string): MemoryNote
   memoriesForPrompt(db, words, 'declared').map(({ text }) => ({ text, mode: 'declared' }));
 
 /**
+ * DK-18 AC4 (decided by the principal on 2026-11-24: "Solo los mensajes que lo contienen"): forgets
+ * one current memory from the app's "Memoria" as `forgetMemories` does, and of the stored
+ * conversation only the turns that say it, as a replaced memory's (R-23 AC3), except that a text
+ * or quote of fewer than 3 words takes only a principal's message that is exactly it. Then the WAL
+ * is checkpointed. Returns whether it was a current memory; one that is not is left alone.
+ */
+export const forgetMemoryAndItsTurns = (db: Database.Database, id: number): boolean => {
+  const forgotten = db.transaction(() => {
+    if (!isCurrentMemory(db, id)) return false;
+    eraseReplacedText(db, id, true);
+    db.prepare("UPDATE assertions SET status = 'expired' WHERE id = ?").run(id);
+    return true;
+  })();
+  if (forgotten) db.pragma('wal_checkpoint(TRUNCATE)');
+  return forgotten;
+};
+
+/**
  * R-23 AC6, AC7: forgets the given current memories. In one transaction each one's text and
  * quote are deleted from `memory_texts` (the triggers remove them from `memory_search`) and its
  * assertion becomes `expired`, the mark that something was remembered and forgotten. Then the
  * WAL is checkpointed and truncated so the erased text survives in no file; with
  * `secure_delete` and FTS5 `secure-delete` on, the freed pages hold zeros. Ids that are not
- * current memories are left alone. Returns the ids forgotten.
+ * current memories are left alone. `onForgotten` runs in that transaction when one was forgotten
+ * (B83: a "Sí" marks there that it erased). Returns the ids forgotten.
  */
-export const forgetMemories = (db: Database.Database, ids: readonly number[]): number[] => {
-  const forgotten = db.transaction(() =>
-    ids.filter((id) => {
+export const forgetMemories = (
+  db: Database.Database,
+  ids: readonly number[],
+  onForgotten?: () => void,
+): number[] => {
+  const forgotten = db.transaction(() => {
+    const erased = ids.filter((id) => {
       if (!isCurrentMemory(db, id)) return false;
       db.prepare('DELETE FROM memory_texts WHERE assertion_id = ?').run(id);
       db.prepare("UPDATE assertions SET status = 'expired' WHERE id = ?").run(id);
       return true;
-    }),
-  )();
+    });
+    if (erased.length > 0) onForgotten?.();
+    return erased;
+  })();
   if (forgotten.length > 0) db.pragma('wal_checkpoint(TRUNCATE)');
   return forgotten;
 };

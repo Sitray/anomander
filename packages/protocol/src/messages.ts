@@ -66,6 +66,9 @@ export interface Route {
   task: string;
 }
 
+/** DK-11 AC13: a connection the app adds in one press. */
+export type Offer = 'web_search';
+
 export interface Reply {
   text: string;
   /** Shown under `text`, in one row (R-6 AC3). */
@@ -79,8 +82,37 @@ export interface Reply {
    * computer only the app can start.
    */
   route?: Route;
+  /**
+   * DK-11 AC13: what `text` says is missing and the app can add in one press, then ask again.
+   * Only the app shows it; Telegram sends `text` alone.
+   */
+  offer?: Offer;
+  /**
+   * R-7 AC1, AC6: `true` on the answer to a press that left a decision waiting for the
+   * principal's text (S-7 after "Corregir"), so their next text is its answer. The desktop app goes
+   * back to its chat on it (desktop PRD DK-17 AC6); Telegram sends `text` alone.
+   */
+  awaitsText?: boolean;
+  /**
+   * B48, B56: on the answer to a confirmed forget, which erased the stored conversation (R-23 AC6,
+   * DK-16), so the desktop app shows the stored one again; Telegram sends `text` alone.
+   */
+  erased?: 'conversation';
+  /**
+   * R-29 AC3: files sent after `text`, as documents, such as the ledger export. Only Telegram
+   * sends them; the daemon never gives them to the app.
+   */
+  files?: ReplyFile[];
+  /** With `files`: sent instead of the rest when a file cannot be sent, such as S-80. */
+  filesFailed?: string;
   /** Called once the front door has sent `text`, to record the delivery. */
   onDelivered?: (delivery: Delivery) => void;
+}
+
+/** A file on the daemon's disk, sent under `name`. */
+export interface ReplyFile {
+  path: string;
+  name: string;
 }
 
 /** A button that opens `url` instead of coming back as a press, such as `Abrir` (R-27 AC2). */

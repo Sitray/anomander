@@ -5,9 +5,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::daemon::launch::is_time_zone;
 use crate::data_dir::DataDir;
 use crate::secure_store::SecretStore;
-use crate::snapshot::SetupState;
+use crate::snapshot::{NotificationMode, SetupState};
 
 /// The Keychain account of the bot token: the daemon's variable name.
 pub const TELEGRAM_BOT_TOKEN: &str = "TELEGRAM_BOT_TOKEN";
@@ -25,6 +26,33 @@ pub struct Settings {
     pub provider_keys: Vec<String>,
     /// The Keychain accounts that hold values of `mcp.json` (`connection_secrets`).
     pub connection_secrets: Vec<String>,
+    /// DK-25: the daemon's `TZ`, chosen in Configuración; unset, this machine's zone. Left out of
+    /// the file while unset, so a setup saved before reads and writes as it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    /// DK-25: the daemon's `ANOMANDER_CURRENCY` (ISO 4217); unset, the daemon's `EUR`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// DK-22: what the notifications show. Left out of the file while it is the default, so a
+    /// file saved before it reads the same.
+    #[serde(skip_serializing_if = "NotificationMode::is_content")]
+    pub notifications: NotificationMode,
+    /// DK-21: `ANOMANDER_DAILY_AI_CALL_LIMIT`; unset, the daemon's default. Absent from the file
+    /// while unset, so a file written before it reads the same. A value edited by hand that is
+    /// not a count reads as unset, and the rest of the file still loads.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_count"
+    )]
+    pub daily_ai_call_limit: Option<u32>,
+}
+
+/// Any JSON value as an `Option<u32>`: `None` for anything that is not a count that fits.
+fn lenient_count<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u32>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_u64().and_then(|count| u32::try_from(count).ok()))
 }
 
 /// `SetupInput` of `shell.ts`. Holds secrets: no `Debug`.
@@ -40,7 +68,19 @@ pub struct SetupInput {
     /// A string stores the key (an empty one changes nothing), `null` removes it.
     #[serde(default)]
     pub provider_keys: BTreeMap<String, Option<String>>,
+    /// DK-25: an IANA zone; empty (or omitted) leaves it unset.
+    #[serde(default)]
+    pub time_zone: String,
+    /// DK-25: an ISO 4217 code, any case; empty (or omitted) leaves it unset.
+    #[serde(default)]
+    pub currency: String,
+    /// DK-21: from 1 to 10000; omitted keeps the stored one.
+    #[serde(default)]
+    pub daily_ai_call_limit: Option<u32>,
 }
+
+/// DK-21: the daily limit of AI calls the setup takes.
+pub const DAILY_AI_CALL_LIMITS: std::ops::RangeInclusive<u32> = 1..=10_000;
 
 /// The secrets one start of the daemon needs. No `Debug`.
 pub struct Secrets {
@@ -70,6 +110,20 @@ fn is_model_id(value: &str) -> bool {
         .split_once('/')
         .is_some_and(|(provider, id)| !provider.is_empty() && !id.is_empty())
 }
+
+/// The shape of an ISO 4217 code once in upper case. The daemon checks it is a known one.
+fn is_currency(value: &str) -> bool {
+    value.len() == 3 && value.bytes().all(|byte| byte.is_ascii_uppercase())
+}
+
+/// The currencies the window's and the daemon's `Intl` write without two decimals (none, as
+/// `JPY`, or three, as `BHD`). Amounts are kept in hundredths, so none of them can be chosen.
+/// `test/setup-currencies.test.ts` checks the list against `Intl` (B74).
+const WITHOUT_CENTS: &[&str] = &[
+    "AFN", "ALL", "BHD", "BIF", "CLP", "COP", "DJF", "GNF", "HUF", "IDR", "IQD", "IRR", "ISK",
+    "JOD", "JPY", "KMF", "KPW", "KRW", "KWD", "LAK", "LBP", "LYD", "MGA", "MMK", "OMR", "PYG",
+    "RWF", "SLL", "SOS", "SYP", "TND", "UGX", "VND", "VUV", "XAF", "XOF", "XPF", "YER",
+];
 
 /// A trimmed value, `None` when empty.
 fn optional(value: &str) -> Option<String> {
@@ -135,6 +189,34 @@ pub fn apply_setup(
     {
         return Err(HALF_TELEGRAM.to_owned());
     }
+    let time_zone = optional(&input.time_zone);
+    if let Some(zone) = time_zone.as_deref().filter(|zone| !is_time_zone(zone)) {
+        return Err(format!(
+            "the time zone must be an IANA zone such as Europe/Madrid: {zone}"
+        ));
+    }
+    let currency = optional(&input.currency).map(|code| code.to_ascii_uppercase());
+    if let Some(code) = currency.as_deref().filter(|code| !is_currency(code)) {
+        return Err(format!(
+            "the currency must be an ISO 4217 code such as EUR: {code}"
+        ));
+    }
+    if let Some(code) = currency
+        .as_deref()
+        .filter(|code| WITHOUT_CENTS.contains(code))
+    {
+        return Err(format!(
+            "the currency must have two decimals, as EUR or USD do: {code} has not"
+        ));
+    }
+    if let Some(limit) = input
+        .daily_ai_call_limit
+        .filter(|limit| !DAILY_AI_CALL_LIMITS.contains(limit))
+    {
+        return Err(format!(
+            "the daily limit of AI calls must be a whole number from 1 to 10000: {limit}"
+        ));
+    }
     let model = checked_model("model", &input.model)?;
     let vision_model = checked_model("vision model", &input.vision_model)?;
     if let Some(name) = input
@@ -173,20 +255,29 @@ pub fn apply_setup(
         vision_model,
         provider_keys,
         connection_secrets: current.connection_secrets.clone(),
+        time_zone,
+        currency,
+        notifications: current.notifications,
+        daily_ai_call_limit: input.daily_ai_call_limit.or(current.daily_ai_call_limit),
     })
 }
 
 /// The setup a Docker install's `.env` holds, for a one-time import (`ANOMANDER_IMPORT_ENV`): the
-/// bot token, the principal's chat ID, both models and every provider key. Paths, schedules and
-/// everything else are left out: the app owns its data folder. Lines are `NAME=value`, a value
-/// optionally in single or double quotes; comments and anything else are skipped.
-pub fn setup_from_env_file(text: &str) -> SetupInput {
+/// bot token, the principal's chat ID, both models, every provider key, `TZ` and
+/// `ANOMANDER_CURRENCY` (DK-25). A file without the zone or the currency keeps the ones of
+/// `current` (B78), since an empty one would clear them. Paths, schedules and everything else are
+/// left out: the app owns its data folder. Lines are `NAME=value`, a value optionally in single
+/// or double quotes; comments and anything else are skipped.
+pub fn setup_from_env_file(text: &str, current: &SetupState) -> SetupInput {
     let mut input = SetupInput {
         telegram_bot_token: None,
         principal_chat_id: String::new(),
         model: String::new(),
         vision_model: String::new(),
         provider_keys: BTreeMap::new(),
+        time_zone: current.time_zone.clone().unwrap_or_default(),
+        currency: current.currency.clone().unwrap_or_default(),
+        daily_ai_call_limit: None,
     };
     for line in text.lines() {
         let line = line.trim();
@@ -207,6 +298,8 @@ pub fn setup_from_env_file(text: &str) -> SetupInput {
             "ANOMANDER_PRINCIPAL_CHAT_ID" => input.principal_chat_id = value.to_owned(),
             "ANOMANDER_MODEL" => input.model = value.to_owned(),
             "ANOMANDER_VISION_MODEL" => input.vision_model = value.to_owned(),
+            "TZ" => input.time_zone = value.to_owned(),
+            "ANOMANDER_CURRENCY" => input.currency = value.to_owned(),
             name if is_provider_key_name(name) => {
                 input
                     .provider_keys
@@ -225,6 +318,9 @@ pub fn setup_state(settings: &Settings, has_telegram_bot_token: bool) -> SetupSt
         model: settings.model.clone(),
         vision_model: settings.vision_model.clone(),
         provider_keys: settings.provider_keys.clone(),
+        time_zone: settings.time_zone.clone(),
+        currency: settings.currency.clone(),
+        notifications: settings.notifications,
     }
 }
 
@@ -254,6 +350,7 @@ mod tests {
              ANOMANDER_DB_PATH=/app/data/anomander.db\nANOMANDER_MODEL=\"google/gemini-x\"\n\
              export ANOMANDER_VISION_MODEL='google/gemini-y'\nGEMINI_API_KEY=g-key\n\
              OPENAI_API_KEY=\nTZ=Europe/Madrid\nnot a line\n",
+            &SetupState::default(),
         );
         assert_eq!(input.telegram_bot_token.as_deref(), Some("123:abc"));
         assert_eq!(input.principal_chat_id, "4242");
@@ -263,6 +360,44 @@ mod tests {
             input.provider_keys.into_iter().collect::<Vec<_>>(),
             vec![("GEMINI_API_KEY".to_owned(), Some("g-key".to_owned()))]
         );
+    }
+
+    /// B78: the time zone and the currency of the `.env` come with it (DK-25); a file without
+    /// them keeps the ones chosen in Configuración instead of clearing them.
+    #[test]
+    fn an_env_file_brings_its_time_zone_and_currency_and_keeps_the_stored_ones_without_them(
+    ) -> Result<(), String> {
+        let chosen = SetupState {
+            time_zone: Some("Europe/Lisbon".to_owned()),
+            currency: Some("GBP".to_owned()),
+            ..SetupState::default()
+        };
+        let with = setup_from_env_file(
+            "ANOMANDER_MODEL=google/gemini-x\nTZ=America/New_York\nANOMANDER_CURRENCY=usd\n",
+            &chosen,
+        );
+        assert_eq!(with.time_zone, "America/New_York");
+        assert_eq!(with.currency, "usd");
+        let store = crate::secure_store::MemoryStore::default();
+        let stored = Settings {
+            time_zone: Some("Europe/Lisbon".to_owned()),
+            currency: Some("GBP".to_owned()),
+            ..Settings::default()
+        };
+        let imported = apply_setup(&with, &stored, &store)?;
+        assert_eq!(imported.time_zone.as_deref(), Some("America/New_York"));
+        assert_eq!(imported.currency.as_deref(), Some("USD"));
+
+        let without = setup_from_env_file("ANOMANDER_MODEL=google/gemini-x\n", &chosen);
+        let kept = apply_setup(&without, &stored, &store)?;
+        assert_eq!(kept.time_zone.as_deref(), Some("Europe/Lisbon"));
+        assert_eq!(kept.currency.as_deref(), Some("GBP"));
+
+        // An install that never chose either still has neither.
+        let none = setup_from_env_file("ANOMANDER_MODEL=google/gemini-x\n", &SetupState::default());
+        let unset = apply_setup(&none, &Settings::default(), &store)?;
+        assert_eq!((unset.time_zone, unset.currency), (None, None));
+        Ok(())
     }
     use crate::secure_store::MemoryStore;
     use serde_json::json;
@@ -279,6 +414,92 @@ mod tests {
             "visionModel": "",
             "providerKeys": { "OPENAI_API_KEY": "sk-secret", "ANTHROPIC_API_KEY": "sk-ant" }
         }))
+    }
+
+    /// DK-21: a setup with a daily limit of AI calls (`limit`), and nothing else but a model.
+    fn with_limit(limit: Option<i64>) -> serde_json::Value {
+        let mut value = json!({
+            "principalChatId": "",
+            "model": "openai/gpt-4o-mini",
+            "visionModel": "",
+            "telegramBotToken": "",
+            "providerKeys": { "OPENAI_API_KEY": "sk-new" }
+        });
+        if let (Some(limit), Some(object)) = (limit, value.as_object_mut()) {
+            object.insert("dailyAiCallLimit".into(), json!(limit));
+        }
+        value
+    }
+
+    #[test]
+    fn a_daily_ai_call_limit_from_1_to_10000_is_kept_and_an_omitted_one_keeps_the_stored(
+    ) -> Result<(), String> {
+        let store = MemoryStore::default();
+        for limit in [1, 500, 10_000] {
+            let settings = apply_setup(
+                &input(with_limit(Some(limit))),
+                &Settings::default(),
+                &store,
+            )?;
+            assert_eq!(settings.daily_ai_call_limit, u32::try_from(limit).ok());
+        }
+        let stored = Settings {
+            daily_ai_call_limit: Some(500),
+            ..Settings::default()
+        };
+        let kept = apply_setup(&input(with_limit(None)), &stored, &store)?;
+        assert_eq!(kept.daily_ai_call_limit, Some(500));
+        assert_eq!(
+            apply_setup(&input(with_limit(None)), &Settings::default(), &store)?
+                .daily_ai_call_limit,
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_daily_ai_call_limit_outside_1_to_10000_is_refused_and_nothing_is_stored() {
+        for limit in [0, 10_001] {
+            let store = MemoryStore::default();
+            assert_eq!(
+                apply_setup(
+                    &input(with_limit(Some(limit))),
+                    &Settings::default(),
+                    &store
+                ),
+                Err(format!(
+                    "the daily limit of AI calls must be a whole number from 1 to 10000: {limit}"
+                ))
+            );
+            assert_eq!(store.get("OPENAI_API_KEY").ok().flatten(), None);
+        }
+    }
+
+    #[test]
+    fn a_stored_daily_ai_call_limit_that_is_not_a_count_reads_as_unset_and_the_rest_loads(
+    ) -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = dir.path().join("settings.json");
+        for bad in [
+            json!(-5),
+            json!("mucho"),
+            json!(2.5),
+            json!(4_294_967_296_u64),
+        ] {
+            let file = json!({ "model": "openai/gpt-4o-mini", "dailyAiCallLimit": bad });
+            std::fs::write(&path, file.to_string()).map_err(|e| e.to_string())?;
+            let settings = load_settings(&path)?;
+            assert_eq!(
+                settings.model.as_deref(),
+                Some("openai/gpt-4o-mini"),
+                "{bad}"
+            );
+            assert_eq!(settings.daily_ai_call_limit, None, "{bad}");
+        }
+        std::fs::write(&path, json!({ "dailyAiCallLimit": 300 }).to_string())
+            .map_err(|e| e.to_string())?;
+        assert_eq!(load_settings(&path)?.daily_ai_call_limit, Some(300));
+        Ok(())
     }
 
     #[test]
@@ -318,6 +539,9 @@ mod tests {
                 vision_model: None,
                 provider_keys: vec!["ANTHROPIC_API_KEY".into(), "OPENAI_API_KEY".into()],
                 connection_secrets: Vec::new(),
+                notifications: NotificationMode::Content,
+                daily_ai_call_limit: None,
+                ..Settings::default()
             }
         );
         assert_eq!(
@@ -411,6 +635,49 @@ mod tests {
         }
     }
 
+    // DK-25: the time zone and the currency go with the settings; empty is unset, so the daemon
+    // keeps its defaults.
+    #[test]
+    fn the_time_zone_and_the_currency_are_kept_with_the_settings() -> Result<(), String> {
+        let store = MemoryStore::default();
+        let chosen = input(json!({
+            "principalChatId": "", "model": "", "visionModel": "",
+            "timeZone": " America/Argentina/Buenos_Aires ", "currency": "usd"
+        }));
+        let settings = apply_setup(&chosen, &Settings::default(), &store)?;
+        assert_eq!(
+            settings.time_zone.as_deref(),
+            Some("America/Argentina/Buenos_Aires")
+        );
+        assert_eq!(settings.currency.as_deref(), Some("USD"));
+        let pounds = input(json!({
+            "principalChatId": "", "model": "", "visionModel": "", "currency": "GBP"
+        }));
+        let gbp = apply_setup(&pounds, &Settings::default(), &store)?;
+        assert_eq!(gbp.currency.as_deref(), Some("GBP"));
+        let unset = input(json!({ "principalChatId": "", "model": "", "visionModel": "" }));
+        let settings = apply_setup(&unset, &settings, &store)?;
+        assert_eq!((settings.time_zone, settings.currency), (None, None));
+        for (value, needle) in [
+            (json!({ "timeZone": "Europe/Ma drid" }), "time zone"),
+            (json!({ "timeZone": "../x" }), "time zone"),
+            (json!({ "currency": "EURO" }), "currency"),
+            (json!({ "currency": "jpy" }), "two decimals"),
+            (json!({ "currency": "BHD" }), "two decimals"),
+            (json!({ "currency": "€" }), "currency"),
+        ] {
+            let mut value = value;
+            value["principalChatId"] = json!("");
+            value["model"] = json!("");
+            value["visionModel"] = json!("");
+            match apply_setup(&input(value), &Settings::default(), &store) {
+                Err(message) => assert!(message.contains(needle), "{message}"),
+                Ok(_) => panic!("accepted an invalid {needle}"),
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_negative_chat_id_is_valid_and_an_empty_one_is_unset() -> Result<(), String> {
         let store = MemoryStore::default();
@@ -494,6 +761,11 @@ mod tests {
             vision_model: None,
             provider_keys: vec!["OPENAI_API_KEY".into()],
             connection_secrets: Vec::new(),
+            time_zone: Some("Asia/Tokyo".into()),
+            // B74: a currency the setup can choose; JPY, which it refuses (DK-25 AC6), could not be.
+            currency: Some("GBP".into()),
+            notifications: NotificationMode::Content,
+            daily_ai_call_limit: None,
         };
         assert_eq!(
             setup_state(&settings, true),
@@ -503,8 +775,49 @@ mod tests {
                 model: Some("openai/gpt-4o-mini".into()),
                 vision_model: None,
                 provider_keys: vec!["OPENAI_API_KEY".into()],
+                // DK-25: what Configuración chose, so the window shows it back.
+                time_zone: Some("Asia/Tokyo".into()),
+                currency: Some("GBP".into()),
+                notifications: NotificationMode::Content,
             }
         );
+    }
+
+    #[test]
+    fn settings_saved_before_the_switch_show_the_content_and_notify_only_is_kept(
+    ) -> Result<(), String> {
+        let parent = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = DataDir::open(parent.path().join("ANOMANDER")).map_err(|e| e.to_string())?;
+        std::fs::write(dir.settings_path(), r#"{"principalChatId":"42"}"#)
+            .map_err(|e| e.to_string())?;
+        let old = load_settings(&dir.settings_path())?;
+        assert_eq!(old.notifications, NotificationMode::Content);
+        assert_eq!(
+            setup_state(&old, false).notifications,
+            NotificationMode::Content
+        );
+
+        let chosen = Settings {
+            notifications: NotificationMode::NoticeOnly,
+            ..old
+        };
+        save_settings(&dir, &chosen).map_err(|e| e.to_string())?;
+        let text = std::fs::read_to_string(dir.settings_path()).map_err(|e| e.to_string())?;
+        assert!(text.contains(r#""notifications": "notice_only""#), "{text}");
+        assert_eq!(load_settings(&dir.settings_path())?, chosen);
+        Ok(())
+    }
+
+    #[test]
+    fn a_save_of_the_setup_keeps_the_notifications_chosen() -> Result<(), String> {
+        let store = MemoryStore::default();
+        let current = Settings {
+            notifications: NotificationMode::NoticeOnly,
+            ..Settings::default()
+        };
+        let settings = apply_setup(&full_input(), &current, &store)?;
+        assert_eq!(settings.notifications, NotificationMode::NoticeOnly);
+        Ok(())
     }
 
     #[test]
@@ -535,6 +848,9 @@ mod tests {
             vision_model: Some("openai/gpt-4o".into()),
             provider_keys: vec!["OPENAI_API_KEY".into()],
             connection_secrets: vec!["mcp/notes/env/TOKEN".into()],
+            notifications: NotificationMode::Content,
+            daily_ai_call_limit: None,
+            ..Settings::default()
         };
         save_settings(&dir, &settings).map_err(|e| e.to_string())?;
         let text = std::fs::read_to_string(dir.settings_path()).map_err(|e| e.to_string())?;

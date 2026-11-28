@@ -208,6 +208,10 @@ button {
     transform 120ms var(--ease-out);
 }
 
+.button:disabled {
+  color: var(--text-3);
+}
+
 .button:hover:not(:disabled) {
   background: var(--fill-hover);
 }
@@ -216,23 +220,19 @@ button {
   transform: scale(0.97);
 }
 
-.button:disabled {
-  color: var(--text-3);
-}
-
 .button.primary {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
 }
 
-.button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
 .button.primary:disabled {
   background: var(--fill);
   color: var(--text-3);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 
 .button.small {
@@ -257,6 +257,11 @@ button {
     transform 120ms var(--ease-out);
 }
 
+.icon-button:disabled {
+  color: var(--text-3);
+  opacity: 0.6;
+}
+
 .icon-button:hover:not(:disabled) {
   background: var(--fill);
   color: var(--text);
@@ -264,11 +269,6 @@ button {
 
 .icon-button:active:not(:disabled) {
   transform: scale(0.94);
-}
-
-.icon-button:disabled {
-  color: var(--text-3);
-  opacity: 0.6;
 }
 
 .link {
@@ -292,13 +292,13 @@ button {
   transform: translateY(-50%);
 }
 
+.link:disabled {
+  color: var(--text-3);
+}
+
 .link:hover:not(:disabled) {
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.link:disabled {
-  color: var(--text-3);
 }
 
 /* ---------- The window ---------- */
@@ -679,6 +679,14 @@ button {
   white-space: nowrap;
 }
 
+/* DK-11 AC13: the web search offered under the reply that says it is missing. */
+.offer {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
 .message-status {
   display: flex;
   flex-wrap: wrap;
@@ -723,12 +731,12 @@ button {
   box-shadow: inset 0 0 0 1px var(--control-line);
 }
 
-.choice:hover:not(:disabled) {
-  background: var(--fill);
-}
-
 .choice:disabled {
   box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.choice:hover:not(:disabled) {
+  background: var(--fill);
 }
 
 /* The button the principal pressed stays marked, waiting or answered. */
@@ -873,17 +881,17 @@ button {
     transform 120ms var(--ease-out);
 }
 
+.send:disabled {
+  background: var(--fill);
+  color: var(--text-3);
+}
+
 .send:hover:not(:disabled) {
   background: var(--accent-hover);
 }
 
 .send:active:not(:disabled) {
   transform: scale(0.92);
-}
-
-.send:disabled {
-  background: var(--fill);
-  color: var(--text-3);
 }
 
 .tray {
@@ -1043,6 +1051,18 @@ button {
 
 .field label {
   color: var(--text);
+}
+
+/* DK-11 AC11: a choice that is a box to tick, with its words beside it. */
+.field label.check {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.check input {
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 /* S5: beside the label of what a first run cannot do without. */
@@ -1211,12 +1231,30 @@ button {
   gap: var(--s2);
 }
 
+/* biome-ignore lint/style/noDescendingSpecificity: sets size or placement only, never the hover background. */
 .key-add-row .button {
   height: 1.875rem;
 }
 
 .key-add-note {
   margin-top: calc(var(--s2) * -1);
+}
+
+/* DK-23 AC4: "Probar" with its outcome beside it, which wraps under it when long. */
+.probe-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: sets size or placement only, never the hover background. */
+.probe-row .button {
+  height: 1.875rem;
+}
+
+.probe-result:empty {
+  display: none;
 }
 
 /* ---------- Connections ---------- */
@@ -1262,6 +1300,7 @@ button {
   text-wrap: pretty;
 }
 
+/* biome-ignore lint/style/noDescendingSpecificity: sets size or placement only, never the hover background. */
 .connector .button,
 .connector-state {
   justify-self: start;
@@ -1329,6 +1368,39 @@ button {
 
 .server-oauth-state {
   color: var(--text-2);
+}
+
+/* DK-24 AC3: the tools a server runs without asking, each with "Quitar". */
+.server-grants {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  font-size: var(--text-sm);
+}
+
+.server-grants-label {
+  color: var(--text-2);
+}
+
+.server-grants ul {
+  display: contents;
+  list-style: none;
+}
+
+/* Inside a row of `.keys`: none of that row's padding or rule between rows. */
+.keys .server-grants li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s2);
+  padding: 0;
+  border-top: 0;
+}
+
+.server-grant-tool {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Subscriptions (DK-15) ---------- */
@@ -1418,6 +1490,195 @@ button {
   display: flex;
   justify-content: flex-end;
   gap: var(--s2);
+}
+
+/* ---------- Memory (DK-18) ---------- */
+
+.memory-section h3 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.memory-state {
+  margin-top: var(--s5);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.memory-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+}
+
+.memory-words {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-md);
+  line-height: 1.4;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Principle 2: whether the principal said it or it was deduced, never mistaken for each other. */
+.memory-mode {
+  padding: 0 var(--s2);
+  border-radius: var(--radius-s);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.memory-mode[data-mode="inferred"] {
+  color: var(--text-2);
+  font-style: italic;
+}
+
+.memory-about {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 0 var(--s2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.memory-about > * + *::before {
+  content: "·";
+  margin-right: var(--s2);
+}
+
+.memory-confirm {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  font-size: var(--text-sm);
+}
+
+/* ---------- Expenses (DK-17) ---------- */
+
+.expenses {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* A table of five columns: the whole screen takes the conversation's measure. */
+.expenses-screen .setup-body > *,
+.expenses-screen .setup-footer > * {
+  max-width: var(--measure);
+}
+
+.setup-body > .expenses {
+  margin-top: var(--s5);
+}
+
+.expenses-month {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.expenses-month h3 {
+  flex: 1;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  text-align: center;
+}
+
+.expenses-month h3::first-letter {
+  text-transform: uppercase;
+}
+
+.expenses-note {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.expenses .setup-alert {
+  justify-items: start;
+}
+
+.expenses-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.expenses-table th,
+.expenses-table td {
+  padding: var(--s2) var(--s2);
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: baseline;
+}
+
+.expenses-table thead th {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.expenses-table tfoot th,
+.expenses-table tfoot td {
+  border-bottom: 0;
+  font-weight: 600;
+}
+
+.expenses-table .amount {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* DK-17 AC6: a row's "Corregir" and "Deshacer", side by side; the question "Deshacer" opens wraps. */
+.expenses-actions {
+  display: flex;
+  gap: var(--s3);
+  white-space: nowrap;
+}
+
+.expenses-table .memory-confirm {
+  max-width: 16rem;
+}
+
+.expenses-none,
+.expenses-lines {
+  color: var(--text-3);
+}
+
+.expenses-lines {
+  display: block;
+  font-size: var(--text-sm);
+}
+
+/* Principle 2: what the principal said reads plainly; what was inferred is marked. */
+.mode-tag {
+  display: inline-block;
+  padding: 0 var(--s1);
+  border-radius: var(--radius-s);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.mode-tag.category-mode {
+  margin-inline-start: var(--s1);
+}
+
+.mode-tag[data-mode="inferred"],
+.mode-tag[data-mode="corroborated"] {
+  background: var(--fill);
+  color: var(--accent-ink);
 }
 
 /* ---------- Wider windows ---------- */

@@ -1,10 +1,11 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { exitCodes, LOCAL_CHANNEL_PROTOCOL } from '@anomander/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { acquireDaemonLock } from '../../src/store/daemon-lock.ts';
 
 // T13: `main.ts` as the desktop app starts it, without a Telegram bot. The local channel is the
 // only front door; without it too, the daemon refuses to start and says what it needs.
@@ -126,7 +127,8 @@ describe('main.ts without Telegram', () => {
     socket.addEventListener('open', () =>
       socket.send(JSON.stringify({ type: 'text', id: 'm1', text: 'hola' })),
     );
-    expect((await answer).text).toContain('ANOMANDER_MODEL');
+    // DK-23 AC5: in the app's own words, about its window.
+    expect((await answer).text).toContain('Configuración');
     socket.close();
 
     if (AS_THE_APP) daemon?.stdin?.end();
@@ -141,5 +143,42 @@ describe('main.ts without Telegram', () => {
     expect(started.output()).toContain(
       "missing configuration: no front door. Set TELEGRAM_BOT_TOKEN (the token @BotFather gives when you create the bot) and ANOMANDER_PRINCIPAL_CHAT_ID (your Telegram user ID, which @userinfobot tells you) for Telegram, or ANOMANDER_LOCAL_TOKEN for the desktop app's chat",
     );
+  }, 20_000);
+
+  it('B80: says why the store did not open, without its path', async () => {
+    // A file where the data folder should be: the store cannot be opened under it.
+    writeFileSync(join(scratch, 'not-a-folder'), '');
+    const started = run({
+      ANOMANDER_LOCAL_TOKEN: TOKEN,
+      ANOMANDER_LOCAL_PORT: String(await freePort()),
+      ANOMANDER_DB_PATH: join(scratch, 'not-a-folder', 'anomander.db'),
+    });
+    expect(await started.exited).toBe(exitCodes.failed);
+    // The system's code and its words (`EEXIST: file already exists` here), not where.
+    expect(started.output()).toMatch(
+      /anomander daemon failed: could not open the store: E[A-Z]+: \w/,
+    );
+    expect(started.output()).not.toContain(scratch);
+    expect(started.output()).not.toContain('not-a-folder');
+  }, 20_000);
+
+  it('B84: says another daemon holds the store, without its path', async () => {
+    const dbPath = join(scratch, 'held-by-another', 'anomander.db');
+    const lock = acquireDaemonLock(dbPath);
+    try {
+      const started = run({
+        ANOMANDER_LOCAL_TOKEN: TOKEN,
+        ANOMANDER_LOCAL_PORT: String(await freePort()),
+        ANOMANDER_DB_PATH: dbPath,
+      });
+      expect(await started.exited).toBe(exitCodes.alreadyRunning);
+      expect(started.output()).toContain(
+        'anomander daemon failed: another ANOMANDER daemon is already running on the same database',
+      );
+      expect(started.output()).not.toContain(scratch);
+      expect(started.output()).not.toContain('held-by-another');
+    } finally {
+      lock.release();
+    }
   }, 20_000);
 });

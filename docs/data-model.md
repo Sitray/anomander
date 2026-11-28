@@ -265,7 +265,11 @@ CREATE INDEX reminders_due ON reminders (due_at) WHERE status = 'pending' AND du
 
 In `recurrence_json`, `freq` is `daily`, `weekly` with `days` (1 Monday to 7 Sunday) or `monthly` with `day` (1 to 31); `time` is local `HH:mm` in `TZ`. A repeating reminder's `due_at` is always its next occurrence.
 
+Undoing or correcting a registered expense (PRD R-7 AC4-AC8) needs no table of its own either: the "Deshacer" and "Corregir" under a text expense's reply are a `proposals` row with operation `amend_expense` and `payload_json` `{"expense_id": <id>}`, `asked`, and its `pending_decisions` row. "Deshacer" sets the expense `refuted`; a correction (after "Corregir", or typed, which records its own `amend_expense` proposal `executed`) adds `declared` assertions that supersede the principal's declaration. Either way the proposal is `executed` by an `actions` row authorized by the principal, and nothing is deleted.
+
 The weekly summary (PRD R-10 AC5-AC6) works the same way with no table of its own: the principal's "Sí" to S-74 inserts a `permissions` row with operation `send_weekly_summary` and `conditions_json` `{}`, and S-9 is sent only while one is in force.
+
+A "Permitir siempre" on a call of a task with connections (desktop PRD DK-24) needs no table either: the principal's press inserts a `permissions` row with operation `call_connection_tool` and `conditions_json` `{"server": "…", "tool": "…", "identity": "<sha256 of the command, arguments and env as written in mcp.json (a Keychain value as @keychain), or of the URL>", "door": "app" | "telegram"}`, with no `expires_at`. Several are in force at once, one per tool of a server; "Quitar" sets `revoked_at`, and so does the daemon's start for a server removed, renamed or changed in `mcp.json`. A row whose `conditions_json` cannot be read, or lacks the server, the tool or the identity, grants nothing; the daemon's start logs its id, never what it holds. The arguments of a call are never stored.
 
 The morning digest (PRD R-26) needs no table for its permission: the principal's "Sí" to S-53 inserts a row in `permissions` with operation `send_morning_digest` and `conditions_json` `{"time": "HH:mm"}` (local time in `TZ`), revoking the earlier one, and turning it off sets `revoked_at`. The days it was sent are added by the migration `0006_digest_sends.sql`:
 
@@ -279,7 +283,7 @@ CREATE TABLE digest_sends (
 
 A row is written only after the digest's send succeeded, so a failed one is tried again on the next minute. A day when every part of the digest is empty sends nothing but gets its row all the same: its digest was the empty one, so something added later that morning does not bring a late "Buenos días". The table holds no digest text.
 
-Ledger read access (RA-1 of the draft [`read-access-prd.md`](read-access-prd.md), milestone M5b) adds three views in the migration `0007_read_views.sql`. They are the whole contract for readers such as the daemon's read API: only `current` expenses are served, every row carries its `modo`, money stays in cents and `fecha` is the `YYYY-MM-DD` day in `TZ` of `expenses.occurred_on`. `origen` is `texto` for an expense with no document and `ticket` for a receipt. A missing merchant or category is `NULL`, never a dropped row. `pendientes_de_confirmar` always has exactly one row, `0` and `0` when nothing is pending:
+Ledger read access (RA-1 of the draft [`read-access-prd.md`](read-access-prd.md), milestone M5b) adds three views in the migration `0007_read_views.sql`, recreated by `0010_read_views_currency.sql` (backlog B71) as shown here. They are the whole contract for readers such as the daemon's read API: only `current` expenses are served, every row carries its `modo`, money stays in cents and `fecha` is the `YYYY-MM-DD` day in `TZ` of `expenses.occurred_on`. `origen` is `texto` for an expense with no document and `ticket` for a receipt. A missing merchant or category is `NULL`, never a dropped row. Every row with an amount says its expense's currency in `moneda` (DK-25), and no total adds two currencies. `pendientes_de_confirmar` always has exactly one row, `0`, `0`, `NULL` and `[]` when nothing is pending; with pending expenses in several currencies its `total_cents` and `moneda` are `NULL` and `por_moneda` has each currency's. `0010` only recreates the views: the stored rows stay as they are, and the new columns come after the ones readers already had:
 
 ```sql
 -- Ledger read access (RA-1): what other applications read; they never touch the tables
@@ -292,7 +296,8 @@ SELECT
   c.name        AS categoria,
   e.total_cents AS total_cents,
   e.mode        AS modo,
-  CASE WHEN e.document_id IS NULL THEN 'texto' ELSE 'ticket' END AS origen
+  CASE WHEN e.document_id IS NULL THEN 'texto' ELSE 'ticket' END AS origen,
+  e.currency    AS moneda
 FROM expenses e
 LEFT JOIN entities m   ON m.id = e.merchant_id
 LEFT JOIN categories c ON c.id = e.category_id
@@ -308,25 +313,41 @@ SELECT
   m.name         AS comercio,
   c.name         AS categoria,
   e.occurred_on  AS fecha,
-  e.mode         AS modo
+  e.mode         AS modo,
+  e.currency     AS moneda
 FROM purchase_lines l
 JOIN expenses e        ON e.id = l.expense_id
 LEFT JOIN entities m   ON m.id = e.merchant_id
 LEFT JOIN categories c ON c.id = e.category_id
 WHERE e.status = 'current';
 
--- Always one row: how many expenses wait for the principal, and their total
+-- Always one row: how many expenses wait for the principal, and their total per currency
 CREATE VIEW pendientes_de_confirmar AS
+WITH por AS (
+  SELECT currency AS moneda, count(*) AS cantidad, sum(total_cents) AS total_cents
+  FROM expenses
+  WHERE status = 'pending'
+  GROUP BY currency
+)
 SELECT
-  count(*)                      AS cantidad,
-  coalesce(sum(total_cents), 0) AS total_cents
-FROM expenses
-WHERE status = 'pending';
+  coalesce((SELECT sum(cantidad) FROM por), 0) AS cantidad,
+  CASE (SELECT count(*) FROM por)
+    WHEN 0 THEN 0
+    WHEN 1 THEN (SELECT total_cents FROM por)
+  END AS total_cents,
+  CASE (SELECT count(*) FROM por)
+    WHEN 1 THEN (SELECT moneda FROM por)
+  END AS moneda,
+  (SELECT json_group_array(
+            json_object('moneda', moneda, 'cantidad', cantidad, 'total_cents', total_cents))
+   FROM (SELECT moneda, cantidad, total_cents FROM por ORDER BY moneda)) AS por_moneda;
 ```
 
-`supermarket_purchases` stays as it was. Unlike `0003` to `0006`, `0007` is not yet a block of PRD §13: it joins it when the draft moves into `PRD.md`.
+`supermarket_purchases` stays as it was. Unlike `0003` to `0006`, `0007` and `0010` are not yet blocks of PRD §13: they join it when the draft moves into `PRD.md`.
 
 The history of what ANOMANDER did (desktop PRD DK-14) is the table `action_history`, added by `0008_action_history.sql`: one row per look at the screen, task on the computer or task with connections when it ends, with its `kind` (`screen`, `computer`, `connect`), its `door` (`app`, `telegram`), the principal's `task` words, its `outcome` code, the `steps` of a computer task, the `calls_json` of a task with connections (server, tool and whether it was allowed; never arguments or results) and `ended_at` in UTC, indexed. It is not an assertion table: it records what was done, not a fact about the world. A confirmed `forget_history` deletes its rows; nothing else deletes them. Like `0007`, `0008` is not yet a block of PRD §13.
+
+The conversation with the principal (desktop PRD DK-16, PRD R-16 AC3) is the table `conversation`, added by `0009_conversation.sql`: one row per message from either door, with its `sender` (`principal`, `anomander`), its `door` (`app`, `telegram`), its `text`, the `buttons_json` of a reply that has buttons, the reply's own `channel_ref` once delivered (so a press on a stored button still resolves) and `sent_at` in UTC, indexed. Ids are `AUTOINCREMENT`, never reused; a principal's message is always followed by the reply it got, written in one transaction, and a message sent unasked is one `anomander` row. No image is stored: a receipt is its `[foto de ticket]` line and a press its `[botón: …]` line; a text pasted for a login (R-17 AC7) is never stored. The text interpreter reads its recent turns from it (at most the last 10, none older than 30 minutes) and the desktop app shows it when its chat opens empty. "Borrar conversación" in the app, a confirmed `forget_memory` (R-23 AC6) and a confirmed `forget_history` (DK-14 AC4) delete every row, with `secure_delete` and a truncating WAL checkpoint; the retention job deletes the rows older than 90 days. It is not an assertion table. Like `0008`, `0009` is not yet a block of PRD §13.
 
 Schema decisions:
 

@@ -16,6 +16,9 @@ import { openPendingDecision } from './receipts.ts';
 /** R-17 AC6: a decision `awaiting_text` this long without text returns to `open`. */
 export const AWAITING_TEXT_TIMEOUT_MS = 15 * 60 * 1000;
 
+/** R-19 AC2: a decision still `open` this long after its `created_at` expires. */
+export const DECISION_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+
 export interface StoredDecision extends Omit<OpenDecision, 'status'> {
   status: DecisionStatus;
   awaiting_since: string | null;
@@ -56,17 +59,49 @@ export const loadDecision = (db: Database.Database, id: number): StoredDecision 
 /** R-17 AC1: only `open` and `awaiting_text` decisions take an answer. */
 export const asOpenDecision = toOpen;
 
-/** R-17 AC2: the open or awaiting decision shown in that message. */
-export const findDecisionShownIn = (
+/**
+ * R-17 AC2: the open or awaiting decisions shown in that message, oldest first. A typed expense's
+ * reply can show two: its "Deshacer" and "Corregir" and the S-15 asked with it (R-7 AC4).
+ */
+export const findDecisionsShownIn = (db: Database.Database, channelRef: string): OpenDecision[] =>
+  db
+    .prepare<[string], DecisionRow>(
+      `${SELECT_DECISION} WHERE d.channel_ref = ? AND d.status IN ('open', 'awaiting_text')
+       ORDER BY d.id`,
+    )
+    .all(channelRef)
+    .flatMap((row) => toOpen(toDecision(row)) ?? []);
+
+/**
+ * B79, R-17 AC2: the "Deshacer" under a correction's reply (R-7 AC9) shown in that message, once
+ * used (`answered`), while its expense is still current; `null` otherwise. A reply to that message
+ * corrects the expense again, as one to the reply of an open "Deshacer" does: the question is
+ * given as the `open` one it was, since a correction applied through it never answers it (it is
+ * closed with the expense's other questions, R-7 AC8, and only open ones are).
+ *
+ * B85 (4), decided by the principal on 2026-11-28 ("7 días, igual"): only for as long as an unused
+ * one stays open, `DECISION_EXPIRY_MS` after its `created_at` as R-19 AC2 counts it. That is when
+ * the "Corregido…" was sent, which the principal sees; the decision keeps no time for when
+ * "Deshacer" was used, and counting from it would keep a used one answering longer than an unused
+ * one.
+ */
+export const findUsedCorrectionUndoShownIn = (
   db: Database.Database,
   channelRef: string,
+  now: Date,
 ): OpenDecision | null => {
+  const since = new Date(now.getTime() - DECISION_EXPIRY_MS).toISOString();
   const row = db
-    .prepare<[string], DecisionRow>(
-      `${SELECT_DECISION} WHERE d.channel_ref = ? AND d.status IN ('open', 'awaiting_text')`,
+    .prepare<[string, string], DecisionRow>(
+      `${SELECT_DECISION} WHERE d.channel_ref = ? AND d.status = 'answered' AND d.created_at >= ?
+         AND p.operation = 'amend_expense' AND json_extract(p.payload_json, '$.restore') IS NOT NULL
+         AND EXISTS (SELECT 1 FROM expenses e
+                     WHERE e.id = json_extract(p.payload_json, '$.expense_id')
+                       AND e.status = 'current')
+       ORDER BY d.id DESC LIMIT 1`,
     )
-    .get(channelRef);
-  return row === undefined ? null : toOpen(toDecision(row));
+    .get(channelRef, since);
+  return row === undefined ? null : { ...toDecision(row), status: 'open' };
 };
 
 /** R-17 AC3: the one decision waiting for text, if any (index `one_awaiting_text`). */
@@ -77,14 +112,39 @@ export const findAwaitingDecision = (db: Database.Database): OpenDecision | null
   return row === undefined ? null : toOpen(toDecision(row));
 };
 
-/** R-17 AC6: a decision awaiting text for 15 minutes returns to `open`. Returns how many did. */
+/**
+ * R-17 AC6: a decision awaiting text for 15 minutes returns to `open`, so its buttons still work.
+ * A row's own `amend_expense` question (desktop PRD DK-17 AC6) is shown in no message, so it has no
+ * buttons left: it is closed instead, `expired` with its proposal `rejected` as R-7 AC8 closes one,
+ * and the row's next press asks a new one (backlog B63). Returns how many changed.
+ */
 export const reopenStaleAwaiting = (db: Database.Database, now: Date): number =>
-  db
-    .prepare(
-      `UPDATE pending_decisions SET status = 'open', awaiting_since = NULL
-       WHERE status = 'awaiting_text' AND awaiting_since <= ?`,
-    )
-    .run(new Date(now.getTime() - AWAITING_TEXT_TIMEOUT_MS).toISOString()).changes;
+  db.transaction(() => {
+    const before = new Date(now.getTime() - AWAITING_TEXT_TIMEOUT_MS).toISOString();
+    const rowQuestions = db
+      .prepare<[string], { id: number; proposal_id: number }>(
+        `SELECT d.id, d.proposal_id FROM pending_decisions d JOIN proposals p ON p.id = d.proposal_id
+         WHERE d.status = 'awaiting_text' AND d.awaiting_since <= ? AND d.channel_ref IS NULL
+           AND p.operation = 'amend_expense'
+           AND json_extract(p.basis_json, '$.rule') = 'DK-17 AC6'`,
+      )
+      .all(before);
+    for (const { id, proposal_id } of rowQuestions) {
+      db.prepare(
+        "UPDATE pending_decisions SET status = 'expired', awaiting_since = NULL WHERE id = ?",
+      ).run(id);
+      db.prepare("UPDATE proposals SET status = 'rejected' WHERE id = ? AND status = 'asked'").run(
+        proposal_id,
+      );
+    }
+    const reopened = db
+      .prepare(
+        `UPDATE pending_decisions SET status = 'open', awaiting_since = NULL
+         WHERE status = 'awaiting_text' AND awaiting_since <= ?`,
+      )
+      .run(before).changes;
+    return rowQuestions.length + reopened;
+  })();
 
 /**
  * R-7 AC1, R-17 AC3: the decision waits for the principal's text; any other one that was
@@ -132,6 +192,71 @@ export const settleProposal = (
     .run(status, proposalId).changes;
   if (changed !== 1) throw new Error(`proposal ${proposalId} was not asked`);
 };
+
+/**
+ * B81 (R-23 AC6, DK-14 AC4): a "Sí" that erases is recorded before it erases anything, as an
+ * action of its proposal that `failed`: if the erase stops halfway the row stays, so a later "No"
+ * knows that a "Sí" to that same question ran (`answerFailed`). A "Sí" pressed again reuses it.
+ * Returns the action, which `answerCompleted` makes `executed` once the decision is answered.
+ */
+export const answerStarted = (
+  db: Database.Database,
+  proposalId: number,
+  authorizedBy: string,
+  now: string,
+): number => {
+  const failed = db
+    .prepare<[number], { id: number }>(
+      "SELECT id FROM actions WHERE proposal_id = ? AND status = 'failed' ORDER BY id LIMIT 1",
+    )
+    .get(proposalId);
+  if (failed !== undefined) return failed.id;
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO actions (proposal_id, authorized_by, executed_at, status)
+         VALUES (?, ?, ?, 'failed')`,
+      )
+      .run(proposalId, authorizedBy, now).lastInsertRowid,
+  );
+};
+
+/** B81: the "Sí" of `answerStarted` erased all it had to; in the transaction that answers it. */
+export const answerCompleted = (db: Database.Database, actionId: number, now: string): void => {
+  const changed = db
+    .prepare(
+      "UPDATE actions SET status = 'executed', executed_at = ? WHERE id = ? AND status = 'failed'",
+    )
+    .run(now, actionId).changes;
+  if (changed !== 1) throw new Error(`action ${actionId} was not started`);
+};
+
+/**
+ * B83: the "Sí" to the question of `proposalId` erased part of what it asked about; called in
+ * the transaction of that erase, so the mark and the erase are kept or lost together. It is set
+ * in the proposal's payload, as `erased: true`: `actions` has no column for it.
+ */
+export const answerErased = (db: Database.Database, proposalId: number): void => {
+  const changed = db
+    .prepare(
+      "UPDATE proposals SET payload_json = json_set(payload_json, '$.erased', json('true')) WHERE id = ?",
+    )
+    .run(proposalId).changes;
+  if (changed !== 1) throw new Error(`proposal ${proposalId} does not exist`);
+};
+
+/**
+ * B81, B83: whether a "Sí" to the question of `proposalId` ran, erased part of it
+ * (`answerErased`) and did not complete. A "Sí" that failed before erasing anything is not one.
+ */
+export const answerFailedAfterErasing = (db: Database.Database, proposalId: number): boolean =>
+  db
+    .prepare<[number]>(
+      `SELECT 1 FROM actions a JOIN proposals p ON p.id = a.proposal_id
+       WHERE a.proposal_id = ? AND a.status = 'failed'
+         AND json_extract(p.payload_json, '$.erased') = 1`,
+    )
+    .get(proposalId) !== undefined;
 
 const registerExpensePayload = z.object({ document_id: z.int().positive() });
 
@@ -251,6 +376,12 @@ export interface CorrectionRegistration {
   source: string;
   receivedAt: string;
   now: string;
+  /**
+   * A registered expense is corrected (R-7 AC6, AC7): the principal's declaration, when there is
+   * one, is the assertion superseded, and the inferences it stood with are refuted too, so no
+   * standing value contradicts the correction. Left out for a pending receipt expense (R-7 AC2).
+   */
+  registered?: boolean;
 }
 
 /**
@@ -262,16 +393,17 @@ export const correctExpense = (
   db: Database.Database,
   registration: CorrectionRegistration,
 ): number[] => {
-  const { expenseId, correction, source, receivedAt, now } = registration;
-  const corrected = db.prepare<[number, string], { id: number }>(
+  const { expenseId, correction, source, receivedAt, now, registered = false } = registration;
+  const standing = db.prepare<[number, string], { id: number }>(
     `SELECT id FROM assertions
      WHERE subject_type = 'expense' AND subject_id = ? AND predicate = ?
        AND mode IN ('inferred', 'declared') AND status IN ('current', 'confirmed')
-     ORDER BY id DESC LIMIT 1`,
+     ORDER BY ${registered ? "mode = 'declared' DESC, " : ''}id DESC`,
   );
   const refute = db.prepare("UPDATE assertions SET status = 'refuted' WHERE id = ?");
   const declare = (predicate: string, value: string | number): number => {
-    const old = corrected.get(expenseId, predicate)?.id ?? null;
+    const [corrected, ...others] = standing.all(expenseId, predicate);
+    const old = corrected?.id ?? null;
     const id = insertAssertion(
       db,
       {
@@ -293,6 +425,7 @@ export const correctExpense = (
       now,
     );
     if (old !== null) refute.run(old);
+    if (registered) for (const other of others) refute.run(other.id);
     return id;
   };
 

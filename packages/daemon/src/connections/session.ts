@@ -5,6 +5,7 @@ import type { ActionRecord } from '../store/history.ts';
 import {
   type ConnectionTasks,
   type DecidedCall,
+  type GrantableCall,
   MAX_CONNECTION_CALLS,
   type TaskOutcome,
 } from './task.ts';
@@ -18,7 +19,7 @@ import {
 
 /** The data of the buttons under a call that waits for the principal (DK-11). */
 const CONNECTION_BUTTON = 'connection:';
-const CONNECTION_PRESS = /^connection:([^:]+):(allow|refuse)$/;
+const CONNECTION_PRESS = /^connection:([^:]+):(allow|always|refuse)$/;
 /** The longest text Telegram delivers in one message. */
 const TELEGRAM_MAX_TEXT = 4096;
 
@@ -44,17 +45,27 @@ export interface ConnectionSessionDeps {
   tasks: ConnectionTasks;
   turnLock: TurnLock;
   /** R-16 AC3: how a task ended is a recent turn. */
-  turns: Pick<RecentTurns, 'add'>;
+  turns: Pick<RecentTurns, 'add' | 'erasures'>;
   /** DK-14 AC2: keeps an action once it ended; never throws. */
   keep: (record: Omit<ActionRecord, 'endedAt'>) => void;
   /** Sends to Telegram: a task asked there is answered there, by itself. */
   send: (message: DoorReply) => Promise<void>;
+  /**
+   * DK-24: the principal pressed "Permitir siempre" on a call of `call`, at `door`: stores the
+   * grant. Called only once the task confirmed that call waits, before it is made. Without it
+   * none is offered.
+   */
+  grant?: (call: GrantableCall, door: Door) => void;
   logger: Logger;
 }
 
 export interface ConnectionSession {
-  /** Called in a turn. One task at a time: a second one is refused while a step runs. */
-  run(task: string, door: Door): DoorReply | Later | null;
+  /**
+   * Called in a turn. One task at a time: a second one is refused while a step runs. `routed`
+   * when the principal asked it in words that are already a stored turn (DK-13 AC2): its end is
+   * then stored with no `[conexiones]` line, so those words are stored once.
+   */
+  run(task: string, door: Door, routed?: boolean): DoorReply | Later | null;
   /**
    * Called in a turn: the answer to a press on "Permitir" or "Detener"; `undefined` for any
    * other button. A press at the other door, or while a step of the task runs, answers nothing.
@@ -72,6 +83,10 @@ interface Asked {
   calls: DecidedCall[];
   /** It waits for "Permitir": a task asked meanwhile ends it. */
   waiting: boolean;
+  /** Asked in words already stored as a turn (`run`). */
+  routed: boolean;
+  /** DK-24: the call that waits, by its id, and the tool "Permitir siempre" would allow. */
+  offer?: { id: string; call: GrantableCall };
 }
 
 /** How a task was cut short, and that it had made calls by then: they are not undone. */
@@ -79,22 +94,43 @@ const cutShort = (text: string, performed: number): string =>
   performed === 0 ? text : `${text} ${strings.connectionPerformed(performed)}`;
 
 export const createConnectionSession = (deps: ConnectionSessionDeps): ConnectionSession => {
-  const { tasks, turnLock, turns, keep, send, logger } = deps;
+  const { tasks, turnLock, turns, keep, send, grant, logger } = deps;
 
-  const connectionReply = (outcome: TaskOutcome, task: string): DoorReply => {
+  const connectionReply = (outcome: TaskOutcome, current: Asked): DoorReply => {
     switch (outcome.kind) {
-      case 'answer':
+      case 'answer': {
         // R-16 AC3: how the task ended is a recent turn; what the tools answered is not.
-        turns.add(connectionTurn(task), outcome.text);
-        return { text: outcome.text };
-      case 'ask':
+        const principal = current.routed ? null : connectionTurn(current.task);
+        if (current.door === 'app') return turns.add(principal, { text: outcome.text }, 'app');
+        // B55 (DK-16 AC1): in Telegram it is sent by itself after the turn, so it is stored as a
+        // message sent unasked is: once delivered, as it was sent; a failed send stores nothing.
+        // B81 (DK-16 AC5): an erase of the conversation after this turn, before the delivery,
+        // keeps it unstored, as it would have erased it had it been stored in the turn.
+        const text = outcome.text.slice(0, TELEGRAM_MAX_TEXT);
+        const erasures = turns.erasures();
+        return {
+          text,
+          onDelivered: (delivery) => {
+            if (turns.erasures() !== erasures) return;
+            turns.add(principal, { text }, 'telegram', delivery.channelRef);
+          },
+        };
+      }
+      case 'ask': {
+        const button = (label: string, answer: string) => ({
+          label,
+          data: `${CONNECTION_BUTTON}${outcome.id}:${answer}`,
+        });
+        const always = grant !== undefined && outcome.grantable !== undefined;
         return {
           text: outcome.text,
           buttons: [
-            { label: strings.connectionAllow(), data: `${CONNECTION_BUTTON}${outcome.id}:allow` },
-            { label: strings.connectionRefuse(), data: `${CONNECTION_BUTTON}${outcome.id}:refuse` },
+            button(strings.connectionAllow(), 'allow'),
+            ...(always ? [button(strings.connectionAllowAlways(), 'always')] : []),
+            button(strings.connectionRefuse(), 'refuse'),
           ],
         };
+      }
       case 'stopped':
         return { text: strings.connectionStopped() };
       case 'gone':
@@ -115,11 +151,14 @@ export const createConnectionSession = (deps: ConnectionSessionDeps): Connection
         return { text: cutShort(strings.providerLimitReached(), outcome.performed) };
       case 'failed':
         return { text: cutShort(strings.connectionFailed(), outcome.performed) };
+      // DK-19: stopped from the app; the calls made are not undone.
+      case 'cancelled':
+        return { text: cutShort(strings.turnCancelled(), outcome.performed) };
     }
   };
 
   /** The last task asked, and where: a call is answered at the door that asked for the task. */
-  let asked: Asked = { task: '', door: 'app', calls: [], waiting: false };
+  let asked: Asked = { task: '', door: 'app', calls: [], waiting: false, routed: false };
   /** DK-14 AC2: a task that ended, as it is kept. */
   const keepTask = (task: Asked, outcome: string): void => {
     task.waiting = false;
@@ -138,9 +177,12 @@ export const createConnectionSession = (deps: ConnectionSessionDeps): Connection
   const say = turnLock.inTurn(
     async ({ outcome, task }: { outcome: TaskOutcome; task: Asked }) => {
       // A call that waits is not an end, nor is a press on one that no longer waits.
-      if (outcome.kind === 'ask') task.waiting = true;
-      else if (outcome.kind !== 'gone') keepTask(task, outcome.kind);
-      return connectionReply(outcome, task.task);
+      if (outcome.kind === 'ask') {
+        task.waiting = true;
+        if (outcome.grantable === undefined) delete task.offer;
+        else task.offer = { id: outcome.id, call: outcome.grantable };
+      } else if (outcome.kind !== 'gone') keepTask(task, outcome.kind);
+      return connectionReply(outcome, task);
     },
     { ends: true },
   );
@@ -170,11 +212,11 @@ export const createConnectionSession = (deps: ConnectionSessionDeps): Connection
   };
 
   return {
-    run: (task, door) => {
+    run: (task, door, routed = false) => {
       if (working) return { text: strings.connectionBusy() };
       // DK-11 AC8: a task that waited for "Permitir" ends here.
       if (asked.waiting) keepTask(asked, 'replaced');
-      asked = { task, door, calls: [], waiting: false };
+      asked = { task, door, calls: [], waiting: false, routed };
       return connectionStep(asked, () => tasks.start(task));
     },
     answer: (data, door) => {
@@ -184,7 +226,27 @@ export const createConnectionSession = (deps: ConnectionSessionDeps): Connection
         return { text: strings.connectionGone() };
       }
       const [, id = '', answer] = pressed;
-      return connectionStep(asked, () => tasks.answer(id, answer === 'allow'));
+      // DK-24 AC5: only the press on "Permitir siempre" of the call that waits grants; the
+      // processor never sees a button, and a press it was not offered for grants nothing.
+      const task = asked;
+      const { offer } = task;
+      if (answer !== 'always') {
+        // Any other answer to that call ends the offer: a later press on it grants nothing.
+        if (offer?.id === id) delete task.offer;
+        return connectionStep(task, () => tasks.answer(id, answer === 'allow'));
+      }
+      if (offer?.id !== id || grant === undefined) return { text: strings.connectionGone() };
+      // Stored only once the task found that call waiting, before it is made. The offer ends once
+      // it is stored: a grant that cannot be stored leaves the call and its offer waiting (B67).
+      // A call that no longer waits ends its offer too (B89).
+      return connectionStep(task, async () => {
+        const outcome = await tasks.answer(id, true, () => {
+          grant(offer.call, door);
+          if (task.offer?.id === id) delete task.offer;
+        });
+        if (outcome.kind === 'gone' && task.offer?.id === id) delete task.offer;
+        return outcome;
+      });
     },
     decided: (call) => {
       asked.calls.push(call);

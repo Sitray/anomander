@@ -1,4 +1,13 @@
 // @vitest-environment jsdom
+import {
+  DEFAULT_CURRENCY,
+  formatAmount,
+  formatDate,
+  getCurrency,
+  LOCAL_CHANNEL_PROTOCOL,
+  strings as replies,
+  setLocale,
+} from '@anomander/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.tsx';
@@ -6,9 +15,11 @@ import { type LoginOutcome, type LoginStep, type Snapshot, shell } from '../src/
 import { strings } from '../src/strings.ts';
 import { FakeWebSocket } from './fake-web-socket.ts';
 import {
+  CHANNEL,
   CONNECTIONS,
   EMPTY_SETUP,
   FILLED_SETUP,
+  NO_CONNECTIONS,
   replyTo,
   runningSnapshot,
   STARTING,
@@ -38,8 +49,10 @@ vi.mock('../src/shell.ts', () => ({
     captureScreen: vi.fn(),
     performAction: vi.fn(),
     reveal: vi.fn(),
+    openLink: vi.fn(),
     setTaskRunning: vi.fn(),
     onStopTask: vi.fn(),
+    onChatShown: vi.fn(),
   },
 }));
 
@@ -64,9 +77,13 @@ beforeEach(() => {
   mocked.setThinking.mockResolvedValue(undefined);
   mocked.notifyReply.mockResolvedValue(undefined);
   mocked.reveal.mockResolvedValue(undefined);
+  mocked.openLink.mockResolvedValue(undefined);
   mocked.setTaskRunning.mockResolvedValue(undefined);
   mocked.onStopTask.mockResolvedValue(() => {});
+  mocked.onChatShown.mockResolvedValue(() => {});
   mocked.onLoginStep.mockResolvedValue(() => {});
+  mocked.connections.mockResolvedValue(NO_CONNECTIONS);
+  mocked.saveConnection.mockResolvedValue(NO_CONNECTIONS);
 });
 
 afterEach(() => {
@@ -98,6 +115,146 @@ describe('opening', () => {
     expect(FakeWebSocket.last.url).toBe('ws://127.0.0.1:4312');
     expect(FakeWebSocket.last.protocols.at(1)).toBe(TOKEN);
     expect(setupHeading()).toBeNull();
+  });
+
+  it('opens a web address of a reply, and a link button, through the shell (B25)', async () => {
+    await open(runningSnapshot());
+    const socket = FakeWebSocket.last;
+    act(() => socket.open());
+    fireEvent.change(composer(), { target: { value: '/login' } });
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    await waitFor(() => expect(socket.requests).toHaveLength(1));
+    act(() =>
+      socket.receive(
+        replyTo(socket.lastRequest.id, {
+          text: 'Entra en https://example.com/login.',
+          buttons: [{ label: 'Abrir', url: 'https://example.com/abrir' }],
+        }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'https://example.com/login' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir' }));
+
+    expect(mocked.openLink.mock.calls).toEqual([
+      ['https://example.com/login'],
+      ['https://example.com/abrir'],
+    ]);
+    expect(screen.queryByText(strings.chat.linkNotOpened)).toBeNull();
+  });
+
+  /** The chat with a reply holding one web address; returns its link. */
+  const linkInReply = async () => {
+    await open(runningSnapshot());
+    const socket = FakeWebSocket.last;
+    act(() => socket.open());
+    fireEvent.change(composer(), { target: { value: '/login' } });
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    await waitFor(() => expect(socket.requests).toHaveLength(1));
+    act(() =>
+      socket.receive(
+        replyTo(socket.lastRequest.id, { text: 'Entra en https://example.com/login.' }),
+      ),
+    );
+    return () => screen.getByRole('link', { name: 'https://example.com/login' });
+  };
+
+  it('says in the chat when the shell could not open a link (B86)', async () => {
+    mocked.openLink.mockRejectedValue('the browser did not start');
+    const link = await linkInReply();
+
+    fireEvent.click(link());
+
+    expect((await screen.findByText(strings.chat.linkNotOpened)).getAttribute('role')).toBe(
+      'status',
+    );
+    expect(strings.chat.linkNotOpened).toBe('No he podido abrir el enlace en el navegador.');
+  });
+
+  it('says it when opening a link throws at once (B86)', async () => {
+    mocked.openLink.mockImplementation(() => {
+      throw new Error('no shell');
+    });
+    const link = await linkInReply();
+
+    fireEvent.click(link());
+
+    await screen.findByText(strings.chat.linkNotOpened);
+  });
+
+  it('keeps the outcome of the latest link when an earlier one fails after it (B86)', async () => {
+    let failFirst: (reason: unknown) => void = () => {};
+    mocked.openLink.mockReturnValueOnce(
+      new Promise<undefined>((_, reject) => {
+        failFirst = reject;
+      }),
+    );
+    const link = await linkInReply();
+    fireEvent.click(link());
+    fireEvent.click(link());
+    await act(async () => {});
+
+    await act(async () => failFirst('the browser did not start'));
+
+    expect(mocked.openLink).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(strings.chat.linkNotOpened)).toBeNull();
+  });
+
+  it('takes back the notice once a later link opens (B86)', async () => {
+    mocked.openLink.mockRejectedValueOnce('the browser did not start');
+    const link = await linkInReply();
+    fireEvent.click(link());
+    await screen.findByText(strings.chat.linkNotOpened);
+
+    fireEvent.click(link());
+
+    await waitFor(() => expect(screen.queryByText(strings.chat.linkNotOpened)).toBeNull());
+    expect(mocked.openLink).toHaveBeenCalledTimes(2);
+  });
+
+  it('says it once for links failed one after another, and takes it back on a send (B86)', async () => {
+    mocked.openLink.mockRejectedValue(new Error('refused'));
+    const link = await linkInReply();
+    const socket = FakeWebSocket.last;
+    fireEvent.click(link());
+    await screen.findByText(strings.chat.linkNotOpened);
+    fireEvent.click(link());
+    await act(async () => {});
+
+    expect(mocked.openLink).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText(strings.chat.linkNotOpened)).toHaveLength(1);
+
+    fireEvent.change(composer(), { target: { value: 'hola' } });
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    await waitFor(() => expect(socket.requests).toHaveLength(2));
+    expect(screen.queryByText(strings.chat.linkNotOpened)).toBeNull();
+  });
+
+  it('says it in English in an English window (B86)', async () => {
+    setLocale('en');
+    try {
+      mocked.openLink.mockRejectedValue('refused');
+      const link = await linkInReply();
+      fireEvent.click(link());
+
+      expect(await screen.findByText("I couldn't open the link in the browser.")).toBeTruthy();
+    } finally {
+      setLocale('es');
+    }
+  });
+
+  it('keeps any other notice of the composer when a link opens (B86)', async () => {
+    const link = await linkInReply();
+    fireEvent.paste(composer(), {
+      clipboardData: { files: [new File(['bytes'], 'factura.pdf', { type: 'application/pdf' })] },
+    });
+    expect(screen.getByText(strings.chat.onlyImages)).toBeTruthy();
+
+    fireEvent.click(link());
+    await act(async () => {});
+
+    expect(mocked.openLink).toHaveBeenCalledOnce();
+    expect(screen.getByText(strings.chat.onlyImages)).toBeTruthy();
   });
 
   it('says it is loading until the shell answers', () => {
@@ -233,6 +390,8 @@ describe('the setup', () => {
       model: '',
       visionModel: '',
       providerKeys: {},
+      timeZone: expect.any(String),
+      currency: expect.any(String),
     });
     expect(screen.getByRole('status').textContent).toBe(strings.status.starting);
   });
@@ -243,20 +402,69 @@ describe('the setup', () => {
     mocked.saveSetup.mockResolvedValue({
       daemon: STARTING,
       channel: null,
-      setup: { ...EMPTY_SETUP, model: 'openai/gpt-4o-mini' },
+      setup: { ...EMPTY_SETUP, model: 'openai/gpt-5-mini' },
     });
     fireEvent.change(screen.getByLabelText(strings.setup.model), {
-      target: { value: 'openai/gpt-4o-mini' },
+      target: { value: 'openai/gpt-5-mini' },
     });
     fireEvent.click(screen.getByRole('button', { name: strings.setup.save }));
 
     await waitFor(() => expect(setupHeading()).toBeNull());
     expect(mocked.saveSetup).toHaveBeenCalledWith({
       principalChatId: '',
-      model: 'openai/gpt-4o-mini',
-      visionModel: '',
+      model: 'openai/gpt-5-mini',
+      // DK-23 AC2: left empty, photos are read with the same model.
+      visionModel: 'openai/gpt-5-mini',
       providerKeys: {},
+      timeZone: expect.any(String),
+      currency: expect.any(String),
     });
+  });
+
+  it('adds the web search through the shell on the first setup, before saving it', async () => {
+    await open(stoppedSnapshot('not_configured'));
+    mocked.saveSetup.mockResolvedValue({
+      daemon: STARTING,
+      channel: null,
+      setup: { ...EMPTY_SETUP, model: 'openai/gpt-5-mini' },
+    });
+    fireEvent.change(screen.getByLabelText(strings.setup.model), {
+      target: { value: 'openai/gpt-5-mini' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: strings.setup.save }));
+
+    await waitFor(() => expect(setupHeading()).toBeNull());
+    expect(mocked.saveConnection).toHaveBeenCalledExactlyOnceWith({
+      name: 'Internet',
+      kind: 'process',
+      command: 'npx',
+      args: ['-y', 'pi-web-access@0.48.0'],
+      values: [{ name: 'npm_config_ignore_scripts', value: 'true' }],
+      readOnly: ['web_search', 'get_search_content'],
+    });
+    const [added] = mocked.saveConnection.mock.invocationCallOrder;
+    const [saved] = mocked.saveSetup.mock.invocationCallOrder;
+    expect(added).toBeLessThan(saved ?? 0);
+  });
+
+  it('leaves a server already named Internet as it is', async () => {
+    await open(stoppedSnapshot('not_configured'));
+    mocked.connections.mockResolvedValue({
+      servers: CONNECTIONS.servers.map((server) => ({ ...server, name: 'Internet' })),
+      invalid: null,
+    });
+    mocked.saveSetup.mockResolvedValue({
+      daemon: STARTING,
+      channel: null,
+      setup: { ...EMPTY_SETUP, model: 'openai/gpt-5-mini' },
+    });
+    fireEvent.change(screen.getByLabelText(strings.setup.model), {
+      target: { value: 'openai/gpt-5-mini' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: strings.setup.save }));
+
+    await waitFor(() => expect(setupHeading()).toBeNull());
+    expect(mocked.saveConnection).not.toHaveBeenCalled();
   });
 
   it('still goes back to the chat after a save with Telegram and no model', async () => {
@@ -315,6 +523,38 @@ describe('the setup', () => {
   });
 });
 
+describe('the window shown again (B48)', () => {
+  it('shows the stored conversation again each time the shell shows the window', async () => {
+    let shown: () => void = () => {
+      throw new Error('the chat is not listening to the shell');
+    };
+    mocked.onChatShown.mockImplementation(async (handler) => {
+      shown = handler;
+      return unlisten;
+    });
+    FakeWebSocket.history = [
+      {
+        id: 1,
+        from: 'principal',
+        door: 'telegram',
+        text: 'Vivo en Madrid',
+        buttons: [],
+        channelRef: null,
+        at: '2026-11-20T10:00:00.000Z',
+      },
+    ];
+    await open(runningSnapshot());
+    act(() => FakeWebSocket.last.open());
+    expect(await screen.findByText('Vivo en Madrid')).toBeTruthy();
+
+    // Forgotten through Telegram while the window was hidden.
+    FakeWebSocket.history = [];
+    act(() => shown());
+
+    await waitFor(() => expect(screen.queryByText('Vivo en Madrid')).toBeNull());
+  });
+});
+
 describe('the ledger import', () => {
   it('opens from the setup, imports through the shell, and goes back to the chat', async () => {
     mocked.importLedger.mockResolvedValue({ outcome: 'imported' });
@@ -369,6 +609,32 @@ describe('the connections', () => {
     expect(mocked.removeConnection).toHaveBeenCalledWith('notes');
   });
 
+  it('DK-24 AC3: list the tools allowed always, read on a connection of their own to the channel', async () => {
+    mocked.connections.mockResolvedValue(CONNECTIONS);
+    await open(runningSnapshot());
+    fireEvent.click(screen.getByRole('button', { name: strings.status.openConnections }));
+    await screen.findByRole('list', { name: strings.connections.servers });
+
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const socket = FakeWebSocket.last;
+    act(() => socket.open());
+    await waitFor(() => expect(socket.lastRequest.type).toBe('connection_grants'));
+    const grant = { id: 4, server: 'notes', tool: 'create', at: '2026-11-25T09:00:00.000Z' };
+    act(() =>
+      socket.receive({
+        type: 'connection_grants',
+        inReplyTo: socket.lastRequest.id,
+        grants: [grant],
+      }),
+    );
+
+    expect(
+      await screen.findByRole('button', {
+        name: strings.connections.revokeGrantFor('create', 'notes'),
+      }),
+    ).toBeTruthy();
+  });
+
   it('give way to the setup, which still saves', async () => {
     mocked.connections.mockResolvedValue(CONNECTIONS);
     mocked.saveSetup.mockResolvedValue(runningSnapshot());
@@ -385,11 +651,120 @@ describe('the connections', () => {
       model: 'openai/gpt-4o-mini',
       visionModel: 'openai/gpt-4o-mini',
       providerKeys: {},
+      timeZone: expect.any(String),
+      currency: expect.any(String),
     });
   });
 });
 
 // DK-15: the subscription logins, connected and disconnected through the shell.
+describe('Memoria (DK-18)', () => {
+  const heading = () => screen.queryByRole('heading', { name: strings.memory.title });
+
+  it('B56: a forget in Memoria right after the window was shown again still shows it again', async () => {
+    let shown: () => void = () => {};
+    mocked.onChatShown.mockImplementation(async (handler) => {
+      shown = handler;
+      return unlisten;
+    });
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000_000);
+    try {
+      FakeWebSocket.history = [
+        {
+          id: 1,
+          from: 'principal',
+          door: 'app',
+          text: 'Me llamo Eric',
+          buttons: [],
+          channelRef: null,
+          at: '2026-11-20T10:00:00.000Z',
+        },
+      ];
+      await open(runningSnapshot());
+      act(() => FakeWebSocket.last.open());
+      expect(await screen.findByText('Me llamo Eric')).toBeTruthy();
+      const chat = FakeWebSocket.last;
+      act(() => shown());
+      await act(async () => {});
+
+      fireEvent.click(screen.getByRole('button', { name: strings.status.openMemory }));
+      const socket = FakeWebSocket.last;
+      expect(socket).not.toBe(chat);
+      act(() => socket.open());
+      await waitFor(() => expect(socket.requests.map(({ type }) => type)).toContain('actions'));
+      const [memories, actions] = socket.requests;
+      act(() =>
+        socket.receive({
+          type: 'memories',
+          inReplyTo: memories?.id ?? '',
+          memories: [{ id: 3, text: 'Se llama Eric', mode: 'declared' }],
+        }),
+      );
+      act(() => socket.receive({ type: 'actions', inReplyTo: actions?.id ?? '', actions: [] }));
+      fireEvent.click(
+        await screen.findByRole('button', { name: strings.memory.forgetLabel('Se llama Eric') }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: strings.memory.confirmYes }));
+      await waitFor(() => expect(socket.lastRequest.type).toBe('forget_memory'));
+      FakeWebSocket.history = [];
+      act(() => socket.receive({ type: 'done', inReplyTo: socket.lastRequest.id }));
+
+      fireEvent.click(screen.getByRole('button', { name: strings.status.closeSetup }));
+      await waitFor(() => expect(screen.queryByText('Me llamo Eric')).toBeNull());
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('opens from the status area, forgets a memory, and the chat shows the stored conversation again', async () => {
+    FakeWebSocket.history = [
+      {
+        id: 1,
+        from: 'principal',
+        door: 'app',
+        text: 'Me llamo Eric',
+        buttons: [],
+        channelRef: null,
+        at: '2026-11-20T10:00:00.000Z',
+      },
+    ];
+    await open(runningSnapshot());
+    act(() => FakeWebSocket.last.open());
+    expect(await screen.findByText('Me llamo Eric')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: strings.status.openMemory }));
+    expect(heading()).toBeTruthy();
+    expect(composer().closest('[hidden]')).toBeTruthy();
+    // Its own connection to the channel of the shell.
+    const socket = FakeWebSocket.last;
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    act(() => socket.open());
+    await waitFor(() => expect(socket.requests.map(({ type }) => type)).toContain('actions'));
+    const [memories, actions] = socket.requests;
+    act(() =>
+      socket.receive({
+        type: 'memories',
+        inReplyTo: memories?.id ?? '',
+        memories: [{ id: 3, text: 'Se llama Eric', mode: 'declared' }],
+      }),
+    );
+    act(() => socket.receive({ type: 'actions', inReplyTo: actions?.id ?? '', actions: [] }));
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: strings.memory.forgetLabel('Se llama Eric') }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: strings.memory.confirmYes }));
+    await waitFor(() => expect(socket.lastRequest.type).toBe('forget_memory'));
+    // The daemon erased the turn that said it (DK-18 AC4).
+    FakeWebSocket.history = [];
+    act(() => socket.receive({ type: 'done', inReplyTo: socket.lastRequest.id }));
+
+    fireEvent.click(screen.getByRole('button', { name: strings.status.closeSetup }));
+    expect(heading()).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Me llamo Eric')).toBeNull());
+  });
+});
+
 describe('the subscriptions', () => {
   const heading = () => screen.queryByRole('heading', { name: strings.subscriptions.title });
   const CHAT_GPT = { providerId: 'openai', connected: false, login: true };
@@ -454,6 +829,146 @@ describe('the subscriptions', () => {
   });
 });
 
+describe('the expenses (DK-17)', () => {
+  it('open from the status area, ask the daemon for them, and close back to the chat', async () => {
+    await open(runningSnapshot());
+    const chat = FakeWebSocket.last;
+    fireEvent.click(screen.getByRole('button', { name: strings.status.openExpenses }));
+
+    expect(screen.getByRole('heading', { name: strings.expenses.title })).toBeTruthy();
+    expect(composer().closest('[hidden]')).toBeTruthy();
+    const socket = FakeWebSocket.last;
+    expect(socket).not.toBe(chat);
+    act(() => socket.open());
+    expect(socket.lastRequest.type).toBe('expenses');
+
+    const status = within(screen.getByRole('banner'));
+    fireEvent.click(status.getByRole('button', { name: strings.status.closeSetup }));
+    expect(screen.queryByRole('heading', { name: strings.expenses.title })).toBeNull();
+    expect(composer().closest('[hidden]')).toBeNull();
+  });
+
+  // B74: a sum of two currencies is said with the principal's first, as the daemon says it.
+  it.each([
+    ['USD', '12,00 US$ y 45,20 €'],
+    [null, '45,20 € y 12,00 US$'],
+  ])('says a total with the currency of the setup (%s) first', async (currency, said) => {
+    await open(runningSnapshot({ setup: { ...FILLED_SETUP, currency } }));
+    fireEvent.click(screen.getByRole('button', { name: strings.status.openExpenses }));
+    const socket = FakeWebSocket.last;
+    act(() => socket.open());
+    act(() =>
+      socket.receive({
+        type: 'expenses',
+        inReplyTo: socket.lastRequest.id,
+        month: '2026-11',
+        expenses: (['EUR', 'USD'] as const).map((code, index) => ({
+          id: index + 1,
+          date: '2026-11-02',
+          merchant: null,
+          category: null,
+          totalCents: code === 'EUR' ? 4520 : 1200,
+          currency: code,
+          mode: 'declared' as const,
+          categoryMode: null,
+          origin: 'text' as const,
+          lines: 0,
+        })),
+        totals: [
+          { cents: 4520, currency: 'EUR' },
+          { cents: 1200, currency: 'USD' },
+        ],
+        pending: { count: 0, totals: [] },
+      }),
+    );
+
+    const total = await screen.findByText(strings.expenses.total);
+    expect(total.closest('tr')?.textContent).toContain(said);
+  });
+
+  // B74: a currency the shell and the daemon refuse (DK-25 AC6) is never the window's, as an
+  // unknown code is not: the principal's is then the daemon's default.
+  it.each(['JPY', 'XYZ'])('takes a stored %s as no currency of the principal', async (stored) => {
+    await open(runningSnapshot({ setup: { ...FILLED_SETUP, currency: 'USD' } }));
+    expect(getCurrency()).toBe('USD');
+
+    emit(runningSnapshot({ setup: { ...FILLED_SETUP, currency: stored } }));
+
+    expect(getCurrency()).toBe(DEFAULT_CURRENCY);
+  });
+
+  it('"Corregir" on a row goes to the chat, which shows the question, so the next text corrects it (AC6)', async () => {
+    await open(runningSnapshot());
+    act(() => FakeWebSocket.last.open());
+    fireEvent.click(screen.getByRole('button', { name: strings.status.openExpenses }));
+    const socket = FakeWebSocket.last;
+    act(() => socket.open());
+    act(() =>
+      socket.receive({
+        type: 'expenses',
+        inReplyTo: socket.lastRequest.id,
+        month: '2026-11',
+        expenses: [
+          {
+            id: 7,
+            date: '2026-11-02',
+            merchant: null,
+            category: null,
+            totalCents: 2300,
+            currency: 'EUR',
+            mode: 'declared',
+            categoryMode: null,
+            origin: 'text',
+            lines: 0,
+          },
+        ],
+        totals: [{ cents: 2300, currency: 'EUR' }],
+        pending: { count: 0, totals: [] },
+      }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: strings.expenses.correctLabel(formatAmount(2300), formatDate('2026-11-02')),
+      }),
+    );
+    expect(socket.lastRequest).toMatchObject({ type: 'correct_expense', expenseId: 7 });
+    // The daemon stored the press and its question in the conversation (R-16 AC3).
+    const at = '2026-11-20T10:00:00.000Z';
+    FakeWebSocket.history = [
+      {
+        id: 1,
+        from: 'principal',
+        door: 'app',
+        text: '[botón: Corregir]',
+        buttons: [],
+        channelRef: null,
+        at,
+      },
+      {
+        id: 2,
+        from: 'anomander',
+        door: 'app',
+        text: replies.askCorrection(),
+        buttons: [],
+        channelRef: null,
+        at,
+      },
+    ];
+    act(() =>
+      socket.receive(
+        replyTo(socket.lastRequest.id, { text: replies.askCorrection(), awaitsText: true }),
+      ),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: strings.expenses.title })).toBeNull(),
+    );
+    expect(composer().closest('[hidden]')).toBeNull();
+    expect(await screen.findByText(replies.askCorrection())).toBeTruthy();
+  });
+});
+
 describe('thinking', () => {
   const thinking = () => mocked.setThinking.mock.calls.map(([value]) => value);
 
@@ -512,5 +1027,105 @@ describe('notifications', () => {
     await act(async () => {});
 
     expect(mocked.notifyReply).not.toHaveBeenCalled();
+  });
+});
+
+describe('usage frictions (DK-21)', () => {
+  it("shows in the setup today's AI calls and the daily limit, as the daemon counts them", async () => {
+    await open(runningSnapshot());
+    fireEvent.click(screen.getByRole('button', { name: strings.status.openSetup }));
+    const socket = FakeWebSocket.last;
+    act(() => socket.open());
+    expect(socket.lastRequest.type).toBe('ai_usage');
+
+    act(() =>
+      socket.receive({ type: 'ai_usage', inReplyTo: socket.lastRequest.id, calls: 12, limit: 200 }),
+    );
+
+    expect(await screen.findByText('Hoy: 12 de 200 llamadas a la IA')).toBeTruthy();
+  });
+
+  it('opens the setup from the model named under the composer', async () => {
+    await open(runningSnapshot());
+
+    fireEvent.click(
+      screen.getByRole('button', { name: `${strings.chat.model} openai/gpt-4o-mini` }),
+    );
+
+    expect(setupHeading()).toBeTruthy();
+  });
+});
+
+// DK-23 AC4: "Probar" asks the daemon on its own connection to the local channel.
+describe('"Probar" in the setup', () => {
+  const KEY = 'sk-secret-key-the-provider-quoted';
+  const probe = async () => {
+    await open(runningSnapshot());
+    fireEvent.click(screen.getByRole('button', { name: strings.status.openSetup }));
+    const chat = FakeWebSocket.last;
+    fireEvent.click(screen.getByRole('button', { name: strings.setup.probe }));
+    const socket = FakeWebSocket.last;
+    expect(socket).not.toBe(chat);
+    return socket;
+  };
+
+  it('sends probe_model with the channel token and shows only its outcome', async () => {
+    const socket = await probe();
+    expect(socket.url).toBe(CHANNEL.url);
+    expect(socket.protocols).toEqual([LOCAL_CHANNEL_PROTOCOL, TOKEN]);
+    act(() => socket.open());
+    const request = socket.lastRequest;
+    expect(request.type).toBe('probe_model');
+    // Anything beside the outcome is not shown, even if the daemon sent it.
+    act(() =>
+      socket.receiveRaw(
+        JSON.stringify({
+          type: 'probe',
+          inReplyTo: request.id,
+          outcome: 'key_refused',
+          detail: KEY,
+        }),
+      ),
+    );
+
+    expect(await screen.findByText(strings.setup.probeOutcome.key_refused)).toBeTruthy();
+    expect(document.documentElement.outerHTML).not.toContain(KEY);
+    expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+  });
+
+  it('says the connection was lost when it closes before the answer', async () => {
+    const socket = await probe();
+    act(() => socket.open());
+    act(() => socket.drop());
+
+    expect(await screen.findByText(strings.setup.probeLost)).toBeTruthy();
+  });
+
+  it('shows that the photo model reads no images when the daemon says so (B88)', async () => {
+    const socket = await probe();
+    act(() => socket.open());
+    act(() =>
+      socket.receiveRaw(
+        JSON.stringify({
+          type: 'probe',
+          inReplyTo: socket.lastRequest.id,
+          outcome: 'vision_model_text_only',
+        }),
+      ),
+    );
+
+    expect(
+      await screen.findByText(
+        'El modelo para fotos no lee imágenes. Escribe uno que sí en «Modelo para fotos» y guarda.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('says it failed when the daemon answers something else', async () => {
+    const socket = await probe();
+    act(() => socket.open());
+    act(() => socket.receive(replyTo(socket.lastRequest.id, { text: 'S-22' })));
+
+    expect(await screen.findByText(strings.setup.probeOutcome.failed)).toBeTruthy();
   });
 });

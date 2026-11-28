@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { type ChatStoredMessage, strings as replies } from '@anomander/protocol';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatScreen } from '../src/chat/ChatScreen.tsx';
@@ -68,6 +69,37 @@ describe('an empty chat', () => {
   });
 });
 
+describe('the examples of an empty chat (B23)', () => {
+  it('on Windows, offer no look at the screen', () => {
+    window.__ANOMANDER_PLATFORM__ = 'windows';
+    try {
+      openChat();
+      const examples = within(screen.getByRole('list', { name: strings.chat.examplesLabel }));
+
+      expect(examples.getAllByRole('button').length).toBeGreaterThan(2);
+      expect(examples.queryByRole('button', { name: /pantalla|screen/i })).toBeNull();
+    } finally {
+      delete window.__ANOMANDER_PLATFORM__;
+    }
+  });
+
+  it('fill the composer with what can be asked, and send nothing by themselves', async () => {
+    const socket = openChat();
+    const examples = within(screen.getByRole('list', { name: strings.chat.examplesLabel }));
+
+    expect(examples.getAllByRole('button').map((button) => button.textContent)).toEqual(
+      strings.chat.examples,
+    );
+    const [first = ''] = strings.chat.examples;
+    fireEvent.click(examples.getByRole('button', { name: first }));
+
+    expect(composer().value).toBe(first);
+    expect(document.activeElement).toBe(composer());
+    await act(async () => {});
+    expect(socket.requests).toEqual([]);
+  });
+});
+
 describe('typing', () => {
   it('sends the text on Enter, shows it and clears the composer (DK-4 AC1)', async () => {
     const socket = openChat();
@@ -128,6 +160,115 @@ describe('typing', () => {
 
     expect(screen.queryByText(strings.chat.thinking)).toBeNull();
     expect(screen.queryByText(strings.chat.notSent)).toBeNull();
+  });
+
+  it('B55, B81: a text the daemon says a login took is masked, as Telegram deletes it', async () => {
+    const socket = openChat();
+    say('ac_9f8e7d6c5b4a#state-123');
+    const request = await sentRequest(socket);
+    expect(request).toMatchObject({ type: 'text', text: 'ac_9f8e7d6c5b4a#state-123' });
+
+    act(() => socket.receive({ type: 'done', inReplyTo: request.id, taken: 'login' }));
+
+    expect(document.body.textContent).not.toContain('ac_9f8e7d6c5b4a');
+    const item = screen.getByText(strings.chat.loginCodeHidden).closest('li');
+    expect(item?.className).toContain('own');
+    // Nothing to copy: the code is not in the window any more.
+    expect(within(item as HTMLElement).queryByLabelText(strings.chat.copy)).toBeNull();
+    expect(composer().value).toBe('');
+    expect(strings.chat.loginCodeHidden).toBe('Código de acceso (oculto)');
+  });
+
+  it('B81: a text sent while a login waits for a code, whose answer never comes, is masked', async () => {
+    const socket = openChat();
+    act(() => socket.receive({ type: 'login_waiting', inReplyTo: null, waiting: true }));
+    say('ac_9f8e7d6c5b4a#state-123');
+    await sentRequest(socket);
+
+    act(() => socket.drop());
+
+    expect(document.body.textContent).not.toContain('ac_9f8e7d6c5b4a');
+    const item = screen.getByText(strings.chat.loginCodeHidden).closest('li');
+    expect(item?.className).toContain('own');
+    expect(within(item as HTMLElement).queryByLabelText(strings.chat.copy)).toBeNull();
+    // Still said: the daemon may have handled it, so no resend.
+    expect(screen.getByText(strings.chat.unknown)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: strings.chat.sendAgain })).toBeNull();
+  });
+
+  it('B81: a text lost after the login stopped waiting is still shown as typed', async () => {
+    const socket = openChat();
+    act(() => socket.receive({ type: 'login_waiting', inReplyTo: null, waiting: true }));
+    act(() => socket.receive({ type: 'login_waiting', inReplyTo: null, waiting: false }));
+    say('23 € cena');
+    await sentRequest(socket);
+
+    act(() => socket.drop());
+
+    expect(screen.getByText('23 € cena')).toBeTruthy();
+    expect(screen.queryByText(strings.chat.loginCodeHidden)).toBeNull();
+    expect(screen.getByText(strings.chat.unknown)).toBeTruthy();
+  });
+
+  it('B81: what was said of a waiting login does not outlive its connection', async () => {
+    const socket = openChat();
+    act(() => socket.receive({ type: 'login_waiting', inReplyTo: null, waiting: true }));
+    act(() => socket.drop());
+    await waitFor(() => expect(FakeWebSocket.last).not.toBe(socket), { timeout: 3000 });
+    const again = FakeWebSocket.last;
+    act(() => again.open());
+    say('23 € cena');
+    await sentRequest(again);
+
+    act(() => again.drop());
+
+    expect(screen.getByText('23 € cena')).toBeTruthy();
+    expect(screen.queryByText(strings.chat.loginCodeHidden)).toBeNull();
+  });
+
+  it('a text lost while no login waits is still shown as typed', async () => {
+    const socket = openChat();
+    say('23 € cena');
+    await sentRequest(socket);
+
+    act(() => socket.drop());
+
+    expect(screen.getByText('23 € cena')).toBeTruthy();
+    expect(screen.queryByText(strings.chat.loginCodeHidden)).toBeNull();
+  });
+
+  it('B81: a text answered done without the login signal is still shown as typed', async () => {
+    const socket = openChat();
+    say('23 € cena');
+    const request = await sentRequest(socket);
+
+    act(() => socket.receive({ type: 'done', inReplyTo: request.id }));
+
+    expect(screen.getByText('23 € cena')).toBeTruthy();
+    expect(screen.queryByText(strings.chat.loginCodeHidden)).toBeNull();
+  });
+
+  it('B81: a signal that is not the login one masks nothing', async () => {
+    const socket = openChat();
+    say('23 € cena');
+    const request = await sentRequest(socket);
+
+    act(() =>
+      socket.receiveRaw(JSON.stringify({ type: 'done', inReplyTo: request.id, taken: 'other' })),
+    );
+
+    expect(screen.getByText('23 € cena')).toBeTruthy();
+    expect(screen.queryByText(strings.chat.loginCodeHidden)).toBeNull();
+  });
+
+  it('a text that got a reply is still shown as typed', async () => {
+    const socket = openChat();
+    say('23 € cena');
+    const request = await sentRequest(socket);
+    act(() => socket.receive(replyTo(request.id)));
+
+    expect(screen.getByText('23 € cena')).toBeTruthy();
+    expect(screen.queryByText(strings.chat.loginCodeHidden)).toBeNull();
   });
 });
 
@@ -232,6 +373,132 @@ describe('a question with buttons (DK-4 AC3)', () => {
   });
 });
 
+describe('while ANOMANDER works (DK-19)', () => {
+  const stopButton = () => screen.queryByRole('button', { name: strings.chat.stopTurn });
+
+  it('says what it is doing in a live region, and what the daemon says it is doing', async () => {
+    const socket = openChat();
+    say('busca el mejor precio de la Switch 2');
+    const request = await sentRequest(socket);
+
+    expect(screen.getByText(strings.chat.thinking).closest('[aria-live]')).not.toBeNull();
+    act(() =>
+      socket.receiveRaw(JSON.stringify({ type: 'progress', of: request.id, phase: 'web_search' })),
+    );
+    expect(screen.getByText(strings.chat.searchingWeb).closest('[aria-live]')).not.toBeNull();
+    act(() =>
+      socket.receiveRaw(JSON.stringify({ type: 'progress', of: request.id, phase: 'connection' })),
+    );
+    expect(screen.getByText(strings.chat.usingConnections)).toBeTruthy();
+  });
+
+  it('"Detener" asks the daemon to stop the turn, and its answer says whether it did', async () => {
+    const socket = openChat();
+    say('23 € cena');
+    const request = await sentRequest(socket);
+    await waitFor(() => expect(stopButton()).not.toBeNull());
+
+    fireEvent.click(stopButton() as HTMLElement);
+
+    expect(await sentRequest(socket, 2)).toMatchObject({ type: 'cancel', target: request.id });
+    expect(screen.getByText(strings.chat.stopping)).toBeTruthy();
+    expect((stopButton() as HTMLButtonElement).disabled).toBe(true);
+    act(() => socket.receive(replyTo(request.id, { text: replies.turnCancelled() })));
+    expect(screen.getByText(replies.turnCancelled())).toBeTruthy();
+    expect(stopButton()).toBeNull();
+  });
+
+  it('Esc stops the answer owed, as "Detener" does (B27)', async () => {
+    const socket = openChat();
+    say('¿qué tiempo hace?');
+    const request = await sentRequest(socket);
+    // Once the window knows the request it owes: what "Detener" would stop.
+    await waitFor(() => expect(stopButton()).not.toBeNull());
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(await sentRequest(socket, 2)).toMatchObject({ type: 'cancel', target: request.id });
+  });
+
+  it('a receipt says it is being read, and is not offered to stop', async () => {
+    const socket = openChat();
+    fireEvent.paste(composer(), { clipboardData: { files: [image('ticket.png')] } });
+    fireEvent.click(screen.getByRole('button', { name: strings.chat.send }));
+    await sentRequest(socket);
+
+    expect(screen.getByText(strings.chat.readingReceipt)).toBeTruthy();
+    expect(stopButton()).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(socket.requests).toHaveLength(1);
+  });
+});
+
+describe('web addresses in a reply (B25)', () => {
+  const openWithLinks = () => {
+    const onOpenLink = vi.fn();
+    render(<ChatScreen daemon={RUNNING} channel={CHANNEL} onOpenLink={onOpenLink} />);
+    act(() => FakeWebSocket.last.open());
+    return { socket: FakeWebSocket.last, onOpenLink };
+  };
+
+  it('opens an http(s) address of a reply in the browser, and nothing else is a link', async () => {
+    const { socket, onOpenLink } = openWithLinks();
+    say('¿dónde la compro?');
+    const request = await sentRequest(socket);
+    const text =
+      'En https://example.com/switch-2?ref=a. Ni javascript:alert(1) ni file:///etc/passwd.';
+    act(() => socket.receive(replyTo(request.id, { text })));
+
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('link', { name: 'https://example.com/switch-2?ref=a' }));
+
+    expect(onOpenLink).toHaveBeenCalledWith('https://example.com/switch-2?ref=a');
+    // The reply reads as it came.
+    expect(screen.getByRole('log').textContent).toContain(text);
+  });
+
+  it('opens a link button where the window can open it', async () => {
+    const { socket, onOpenLink } = openWithLinks();
+    say('/login');
+    const request = await sentRequest(socket);
+    act(() =>
+      socket.receive(
+        replyTo(request.id, { buttons: [{ label: 'Abrir', url: 'https://example.com/login' }] }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir' }));
+
+    expect(onOpenLink).toHaveBeenCalledWith('https://example.com/login');
+    expect(screen.queryByText(strings.chat.linkOnlyInTelegram('Abrir'))).toBeNull();
+  });
+
+  it('shows an address with a user name as plain text, never as a link (B68)', async () => {
+    const { socket } = openWithLinks();
+    say('¿dónde?');
+    const request = await sentRequest(socket);
+    const text = 'Entra en https://ana@evil.com/login ya.';
+    act(() => socket.receive(replyTo(request.id, { text })));
+
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+    expect(screen.getByRole('log').textContent).toContain(text);
+  });
+
+  it('links an address followed by an ellipsis without the ellipsis (B68)', async () => {
+    const { socket, onOpenLink } = openWithLinks();
+    say('¿dónde?');
+    const request = await sentRequest(socket);
+    act(() => socket.receive(replyTo(request.id, { text: 'Mira https://example.com/tienda…' })));
+
+    const link = screen.getByRole('link');
+    expect(link.textContent).toBe('https://example.com/tienda');
+    expect(link.getAttribute('href')).toBe('https://example.com/tienda');
+    fireEvent.click(link);
+    expect(onOpenLink).toHaveBeenCalledWith('https://example.com/tienda');
+    expect(screen.getByRole('log').textContent).toContain('https://example.com/tienda…');
+  });
+});
+
 describe('delivery honesty', () => {
   it('says a rejected message was not sent and sends it again when asked', async () => {
     const socket = openChat();
@@ -333,16 +600,25 @@ describe('receipts (DK-4 AC2)', () => {
     expect(within(attachmentList()).getAllByRole('listitem')).toHaveLength(1);
   });
 
-  it('sends a file that is not an image as it is, for the daemon to answer (DK-4 AC6)', async () => {
+  it('leaves a file that is not an image out of the draft and says why (DK-21)', async () => {
     const socket = openChat();
-    fireEvent.paste(composer(), {
-      clipboardData: { files: [new File(['bytes'], 'factura.pdf', { type: 'application/pdf' })] },
+    const picker = screen.getByLabelText<HTMLInputElement>(strings.chat.attach, {
+      selector: 'input',
     });
-    pressEnter();
+    expect(picker.accept).toBe('image/*');
 
+    fireEvent.paste(composer(), {
+      clipboardData: {
+        files: [new File(['bytes'], 'factura.pdf', { type: 'application/pdf' }), image('t.png')],
+      },
+    });
+
+    expect(screen.getByText(strings.chat.onlyImages)).toBeTruthy();
+    expect(within(attachmentList()).getAllByRole('listitem')).toHaveLength(1);
+    pressEnter();
     expect(await sentRequest(socket)).toMatchObject({
       type: 'receipt',
-      images: [{ mimeType: 'application/pdf', data: BYTES }],
+      images: [{ mimeType: 'image/png', data: BYTES }],
     });
   });
 
@@ -353,6 +629,19 @@ describe('receipts (DK-4 AC2)', () => {
 
     expect(within(attachmentList()).getAllByRole('listitem')).toHaveLength(10);
     expect(screen.getByText(strings.chat.tooMany)).toBeTruthy();
+  });
+
+  it('says both why files that are not images stayed out and that only 10 fit (B70)', () => {
+    openChat();
+    const files = [
+      new File(['bytes'], 'factura.pdf', { type: 'application/pdf' }),
+      ...Array.from({ length: 12 }, (_, index) => image(`ticket-${index}.png`)),
+    ];
+    fireEvent.paste(composer(), { clipboardData: { files } });
+
+    expect(within(attachmentList()).getAllByRole('listitem')).toHaveLength(10);
+    const notice = screen.getByText(strings.chat.onlyImages, { exact: false });
+    expect(notice.textContent).toContain(strings.chat.tooMany);
   });
 
   it('sends a rejected receipt again with its images', async () => {
@@ -560,11 +849,12 @@ describe('a look at the screen (DK-9, DK-13)', () => {
     await routed(socket, 'screen', question);
     const look = await sentRequest(socket, 2);
 
-    expect(screen.getByText(strings.chat.thinking)).toBeTruthy();
+    // DK-19: it says it is looking.
+    expect(screen.getByText(strings.chat.lookingAtScreen)).toBeTruthy();
     act(() => socket.receive(replyTo(look.id, { text: 'Es de Ana, sobre la reunión.' })));
 
     expect(screen.getByText('Es de Ana, sobre la reunión.')).toBeTruthy();
-    expect(screen.queryByText(strings.chat.thinking)).toBeNull();
+    expect(screen.queryByText(strings.chat.lookingAtScreen)).toBeNull();
   });
 
   it('says it cannot look where the window cannot capture the screen', async () => {
@@ -983,6 +1273,23 @@ describe('a task on the computer (DK-10, DK-13)', () => {
       const third = await sentRequest(socket, 4);
       expect(stop()).not.toBeNull();
       act(() => socket.receive(replyTo(third.id, { text: 'Hecho.' })));
+      expect(stop()).toBeNull();
+    });
+
+    it('Esc stops the task while it runs, as "Detener tarea" does (B27)', async () => {
+      const { socket, onPerformAction } = openWithComputer();
+      const request = await started(socket);
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      act(() =>
+        socket.receive(
+          replyTo(request.id, { text: PROPOSAL, computer: CLICK, confirm: false } as never),
+        ),
+      );
+      await act(async () => {});
+
+      expect(onPerformAction).not.toHaveBeenCalled();
+      expect(screen.getByText(strings.chat.computerRefused)).toBeTruthy();
       expect(stop()).toBeNull();
     });
 
@@ -1415,5 +1722,972 @@ describe('DK-13: a route is followed only in the answer to a plain text', () => 
     await act(async () => {});
     expect(onPerformAction).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /permitir/i })).toBeTruthy();
+  });
+});
+
+describe('a missing web search (DK-11 AC13)', () => {
+  const ASKED = 'Búscame dónde comprar una silla';
+  const BACK: LocalChannel = { url: 'ws://127.0.0.1:4999', token: TOKEN };
+  const missing = (inReplyTo: string) =>
+    replyTo(inReplyTo, { text: 'Falta la búsqueda web.', offer: 'web_search' });
+  const addButton = () => screen.getByRole('button', { name: strings.chat.addWebSearch });
+
+  /** A chat that asked for a search and was told the web search is missing. */
+  const toldMissing = async (add: () => Promise<boolean>) => {
+    const onAddWebSearch = vi.fn(add);
+    const chat = (daemon: DaemonStatus, channel: LocalChannel | null) => (
+      <ChatScreen daemon={daemon} channel={channel} onAddWebSearch={onAddWebSearch} />
+    );
+    const view = render(chat(RUNNING, CHANNEL));
+    const first = FakeWebSocket.last;
+    act(() => first.open());
+    say(ASKED);
+    const request = await sentRequest(first);
+    act(() => first.receive(missing(request.id)));
+    return {
+      first,
+      onAddWebSearch,
+      rerender: (...args: Parameters<typeof chat>) => view.rerender(chat(...args)),
+    };
+  };
+
+  it('offers to add it, saying what leaves the Mac', async () => {
+    await toldMissing(async () => true);
+
+    expect(screen.getByText('Falta la búsqueda web.')).toBeTruthy();
+    expect(screen.getByText(strings.connections.webSearchNote)).toBeTruthy();
+    expect(addButton()).toBeTruthy();
+  });
+
+  it('adds it once pressed and asks again only once the daemon is back', async () => {
+    let added: (value: boolean) => void = () => {};
+    const { first, onAddWebSearch, rerender } = await toldMissing(
+      () => new Promise((resolve) => (added = resolve)),
+    );
+    fireEvent.click(addButton());
+
+    expect(onAddWebSearch).toHaveBeenCalledOnce();
+    expect(addButton().hasAttribute('disabled')).toBe(true);
+    // Saved while the old daemon still answers: nothing is asked of it.
+    await act(async () => added(true));
+    expect(first.requests).toHaveLength(1);
+    // The daemon starts again to read the connection.
+    rerender(STARTING, null);
+    rerender(RUNNING, BACK);
+    act(() => FakeWebSocket.last.open());
+
+    expect(await sentRequest(FakeWebSocket.last)).toMatchObject({ type: 'text', text: ASKED });
+    expect(screen.getAllByText(ASKED)).toHaveLength(2);
+    expect(screen.getByText(strings.chat.webSearchAdded)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: strings.chat.addWebSearch })).toBeNull();
+  });
+
+  it('says it was already on and asks again at once when the web search was already there', async () => {
+    const { first } = await toldMissing(async () => false);
+    fireEvent.click(addButton());
+
+    expect(await sentRequest(first, 2)).toMatchObject({ type: 'text', text: ASKED });
+    expect(screen.getByText(strings.chat.webSearchAlreadyOn)).toBeTruthy();
+    expect(screen.queryByText(strings.chat.webSearchAdded)).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.chat.addWebSearch })).toBeNull();
+  });
+
+  it('gives up after a minute without the new daemon, says so, and can be pressed again', async () => {
+    let saves = 0;
+    // As `addWebSearch`: the first press saves; a later one finds the server already there.
+    const { first, onAddWebSearch, rerender } = await toldMissing(async () => {
+      saves += 1;
+      return saves === 1;
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(addButton());
+      await act(async () => {});
+      rerender(STARTING, null);
+      await act(async () => vi.advanceTimersByTime(59_999));
+      expect(screen.getByText(strings.chat.webSearchAdded)).toBeTruthy();
+      expect(screen.queryByText(strings.chat.webSearchNotBack)).toBeNull();
+
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(screen.getByText(strings.chat.webSearchNotBack)).toBeTruthy();
+      expect(screen.queryByText(strings.chat.webSearchAdded)).toBeNull();
+      expect(addButton().hasAttribute('disabled')).toBe(false);
+      // A daemon back after it gave up is asked nothing by itself.
+      rerender(RUNNING, BACK);
+      const back = FakeWebSocket.last;
+      act(() => back.open());
+      await act(async () => {});
+      expect(first.requests).toHaveLength(1);
+      expect(back.requests).toHaveLength(0);
+
+      // Pressed again, the server is already there: asked again at once.
+      fireEvent.click(addButton());
+      await act(async () => {});
+      expect(onAddWebSearch).toHaveBeenCalledTimes(2);
+      expect(back.requests).toHaveLength(1);
+      expect(back.requests[0]).toMatchObject({ type: 'text', text: ASKED });
+      expect(screen.getByText(strings.chat.webSearchAlreadyOn)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up a minute after the press when the add never answers, and ignores a late answer', async () => {
+    let added: (value: boolean) => void = () => {};
+    const { first, onAddWebSearch, rerender } = await toldMissing(
+      () => new Promise((resolve) => (added = resolve)),
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(addButton());
+      await act(async () => vi.advanceTimersByTime(59_999));
+      expect(screen.getByText(strings.chat.addingWebSearch)).toBeTruthy();
+
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(screen.getByText(strings.chat.webSearchFailed)).toBeTruthy();
+      expect(addButton().hasAttribute('disabled')).toBe(false);
+      // Saved after all, too late: the card stays as it is and nothing is asked by itself.
+      await act(async () => added(true));
+      expect(screen.queryByText(strings.chat.webSearchAdded)).toBeNull();
+      rerender(STARTING, null);
+      rerender(RUNNING, BACK);
+      const back = FakeWebSocket.last;
+      act(() => back.open());
+      await act(async () => {});
+      expect(first.requests).toHaveLength(1);
+      expect(back.requests).toHaveLength(0);
+      expect(onAddWebSearch).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pressed again while the daemon is still down, waits for it instead of sending', async () => {
+    let saves = 0;
+    const { first, onAddWebSearch, rerender } = await toldMissing(async () => {
+      saves += 1;
+      return saves === 1;
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(addButton());
+      await act(async () => {});
+      rerender(STARTING, null);
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(screen.getByText(strings.chat.webSearchNotBack)).toBeTruthy();
+
+      // Still down: the request is not sent into the channel that is gone.
+      fireEvent.click(addButton());
+      await act(async () => {});
+      expect(onAddWebSearch).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(strings.chat.webSearchAlreadyOn)).toBeTruthy();
+      expect(screen.queryByText(strings.chat.notSent)).toBeNull();
+      expect(screen.getAllByText(ASKED)).toHaveLength(1);
+
+      rerender(RUNNING, BACK);
+      const back = FakeWebSocket.last;
+      act(() => back.open());
+      await act(async () => {});
+      expect(first.requests).toHaveLength(1);
+      expect(back.requests).toHaveLength(1);
+      expect(back.requests[0]).toMatchObject({ type: 'text', text: ASKED });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not give up once the daemon came back and the request was asked again', async () => {
+    const { first, rerender } = await toldMissing(async () => true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(addButton());
+      await act(async () => {});
+      rerender(STARTING, null);
+      rerender(RUNNING, BACK);
+      const back = FakeWebSocket.last;
+      act(() => back.open());
+      await act(async () => {});
+      expect(back.requests).toHaveLength(1);
+
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(screen.getByText(strings.chat.webSearchAdded)).toBeTruthy();
+      expect(screen.queryByText(strings.chat.webSearchNotBack)).toBeNull();
+      expect(first.requests).toHaveLength(1);
+      expect(back.requests).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves no timer behind when the chat goes away while an add never answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = render(
+        <ChatScreen
+          daemon={RUNNING}
+          channel={CHANNEL}
+          onAddWebSearch={() => new Promise(() => {})}
+        />,
+      );
+      const socket = FakeWebSocket.last;
+      act(() => socket.open());
+      say(ASKED);
+      await act(async () => {});
+      const request = socket.lastRequest;
+      act(() => socket.receive(missing(request.id)));
+      fireEvent.click(addButton());
+      view.unmount();
+
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says when it could not be added, and can be pressed again', async () => {
+    const { first, onAddWebSearch } = await toldMissing(async () => {
+      throw new Error('mcp.json is not valid JSON');
+    });
+    fireEvent.click(addButton());
+
+    expect(await screen.findByText(strings.chat.webSearchFailed)).toBeTruthy();
+    expect(first.requests).toHaveLength(1);
+    fireEvent.click(addButton());
+    await waitFor(() => expect(onAddWebSearch).toHaveBeenCalledTimes(2));
+  });
+
+  /** A chat that asked `Q1` and `Q2` and was told twice the web search is missing. */
+  const toldMissingTwice = async (add: () => Promise<boolean>) => {
+    const chat = (daemon: DaemonStatus, channel: LocalChannel | null) => (
+      <ChatScreen daemon={daemon} channel={channel} onAddWebSearch={add} />
+    );
+    const view = render(chat(RUNNING, CHANNEL));
+    const first = FakeWebSocket.last;
+    act(() => first.open());
+    for (const [index, text] of ['Q1', 'Q2'].entries()) {
+      say(text);
+      const request = await sentRequest(first, index + 1);
+      act(() => first.receive(missing(request.id)));
+    }
+    const [press1, press2] = screen
+      .getAllByRole('button', { name: strings.chat.addWebSearch })
+      .map((button) => () => fireEvent.click(button));
+    return {
+      press1: press1 ?? (() => {}),
+      press2: press2 ?? (() => {}),
+      rerender: (...args: Parameters<typeof chat>) => view.rerender(chat(...args)),
+    };
+  };
+  const askedOnceBack = async () => {
+    const back = FakeWebSocket.last;
+    act(() => back.open());
+    await waitFor(() => expect(back.requests).toHaveLength(2));
+    return back.requests.map((request) => (request as { text: string }).text).sort();
+  };
+
+  it('asks a second offer again only once the daemon restarted for the first is back', async () => {
+    let saves = 0;
+    let added: (value: boolean) => void = () => {};
+    // As `addWebSearch`: the first press saves; a later one finds the server already there.
+    const { press1, press2, rerender } = await toldMissingTwice(() => {
+      saves += 1;
+      return saves === 1 ? new Promise((resolve) => (added = resolve)) : Promise.resolve(false);
+    });
+    const first = FakeWebSocket.last;
+    press1();
+    await act(async () => added(true));
+    rerender(STARTING, null);
+    press2();
+    await act(async () => {});
+    rerender(RUNNING, BACK);
+
+    expect(first.requests).toHaveLength(2);
+    expect(await askedOnceBack()).toEqual(['Q1', 'Q2']);
+  });
+
+  it('asks both again when two presses saved before the daemon restarted', async () => {
+    const saved: ((value: boolean) => void)[] = [];
+    const { press1, press2, rerender } = await toldMissingTwice(
+      () => new Promise((resolve) => saved.push(resolve)),
+    );
+    press1();
+    press2();
+    await act(async () => {
+      for (const resolve of saved) resolve(true);
+    });
+    rerender(STARTING, null);
+    rerender(RUNNING, BACK);
+
+    expect(await askedOnceBack()).toEqual(['Q1', 'Q2']);
+  });
+
+  it('offers nothing where the window cannot add a connection', async () => {
+    const socket = openChat();
+    say(ASKED);
+    const request = await sentRequest(socket);
+    act(() => socket.receive(missing(request.id)));
+
+    expect(screen.getByText('Falta la búsqueda web.')).toBeTruthy();
+    expect(screen.queryByText(strings.connections.webSearchNote)).toBeNull();
+  });
+});
+
+describe('the stored conversation (DK-16)', () => {
+  const stored = (
+    message: Pick<ChatStoredMessage, 'id' | 'text'> & Partial<ChatStoredMessage>,
+  ): ChatStoredMessage => ({
+    from: 'principal',
+    door: 'app',
+    buttons: [],
+    channelRef: null,
+    at: '2026-11-20T10:00:00.000Z',
+    ...message,
+  });
+  const STORED: ChatStoredMessage[] = [
+    stored({ id: 1, door: 'telegram', text: '40 € mercadona' }),
+    stored({
+      id: 2,
+      from: 'anomander',
+      door: 'telegram',
+      text: '¿Mercadona siempre es supermercado?',
+      buttons: [
+        { label: 'Sí', data: 'policy:yes:7' },
+        { label: 'No', data: 'policy:no:7' },
+      ],
+      channelRef: 'telegram:4242:99',
+    }),
+    stored({ id: 3, text: '[foto de ticket] cena' }),
+    stored({
+      id: 4,
+      from: 'anomander',
+      text: 'Apuntado: 47,85 € en Mercadona.',
+      channelRef: 'desktop:stored-4',
+    }),
+  ];
+
+  const shownTexts = (): (string | null | undefined)[] =>
+    within(screen.getByRole('log'))
+      .getAllByRole('listitem')
+      .map((item) => item.querySelector('.message-text')?.textContent);
+
+  it('asks for it when the chat opens empty, and shows it oldest first, Telegram included', async () => {
+    FakeWebSocket.history = null;
+    const socket = openChat();
+    const request = await sentRequest(socket);
+
+    expect(request).toEqual({ type: 'history', id: request.id });
+    act(() => socket.receive({ type: 'history', inReplyTo: request.id, messages: STORED }));
+
+    await waitFor(() => expect(shownTexts()).toEqual(STORED.map((message) => message.text)));
+    expect(screen.getAllByText(strings.chat.viaTelegram)).toHaveLength(2);
+    expect(screen.queryByText(strings.chat.emptyTitle)).toBeNull();
+    expect(screen.queryByText(strings.chat.thinking)).toBeNull();
+    expect(screen.queryByText(strings.chat.notSent)).toBeNull();
+  });
+
+  it('leaves it out once the principal said something first', async () => {
+    FakeWebSocket.history = null;
+    const socket = openChat();
+    const asked = await sentRequest(socket);
+    say('23 € cena');
+    await sentRequest(socket, 2);
+    act(() => socket.receive({ type: 'history', inReplyTo: asked.id, messages: STORED }));
+    await act(async () => {});
+
+    expect(shownTexts()).toEqual(['23 € cena']);
+  });
+
+  it('asks nothing and duplicates nothing when the daemon restarts with it on screen', async () => {
+    FakeWebSocket.history = STORED;
+    const first = openChat();
+    await waitFor(() => expect(shownTexts()).toHaveLength(4));
+    FakeWebSocket.history = null;
+
+    act(() => first.drop());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    const back = FakeWebSocket.last;
+    expect(back).not.toBe(first);
+    act(() => back.open());
+    await act(async () => {});
+
+    expect(back.sent).toEqual([]);
+    expect(shownTexts()).toEqual(STORED.map((message) => message.text));
+  });
+
+  it("sends a press on a stored reply's button with its channelRef (S-19 answers as today)", async () => {
+    FakeWebSocket.history = STORED;
+    const socket = openChat();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí' }));
+
+    expect(await sentRequest(socket)).toMatchObject({
+      type: 'button',
+      data: 'policy:yes:7',
+      channelRef: 'telegram:4242:99',
+    });
+    act(() => socket.receive(replyTo(socket.lastRequest.id, { text: S19 })));
+    expect(screen.getByText(S19)).toBeTruthy();
+  });
+
+  describe('after a forget (B48)', () => {
+    const QUESTION = stored({
+      id: 5,
+      from: 'anomander',
+      text: '¿Olvido esto?\n· Vivo en Madrid',
+      buttons: [
+        { label: 'Sí', data: 'decision:9:yes' },
+        { label: 'No', data: 'decision:9:no' },
+      ],
+      channelRef: 'desktop:stored-5',
+    });
+    /** What the daemon keeps once the forget erased the conversation: the press and its answer. */
+    const afterForget = (answer: string): ChatStoredMessage[] => [
+      stored({ id: 6, text: '[botón: Sí]' }),
+      stored({ id: 7, from: 'anomander', text: answer, channelRef: 'desktop:stored-7' }),
+    ];
+
+    const pressYes = (): void => {
+      const [, question] = screen.getAllByRole('button', { name: 'Sí' });
+      if (question === undefined) throw new Error('no Sí on the question');
+      fireEvent.click(question);
+    };
+    /** The chat showing the stored conversation, and a question to forget a memory last. */
+    const shownWithQuestion = async (): Promise<FakeWebSocket> => {
+      FakeWebSocket.history = [...STORED, QUESTION];
+      const socket = openChat();
+      await waitFor(() => expect(shownTexts()).toHaveLength(5));
+      return socket;
+    };
+
+    // A daemon older than B56 says it only in the words of the answer.
+    it.each([
+      ['a memory', replies.forgotten()],
+      ['the history', replies.historyForgotten()],
+    ])(
+      'shows the stored conversation again once a forget of %s pressed here is answered',
+      async (_what, answer) => {
+        const socket = await shownWithQuestion();
+        pressYes();
+        const press = await sentRequest(socket);
+        FakeWebSocket.history = afterForget(answer);
+        act(() => socket.receive(replyTo(press.id, { text: answer })));
+
+        await waitFor(() => expect(shownTexts()).toEqual(['[botón: Sí]', answer]));
+        expect(screen.queryByText('40 € mercadona')).toBeNull();
+      },
+    );
+
+    it('B56: shows the stored conversation again when the answer says it erased it, whatever its words', async () => {
+      const socket = await shownWithQuestion();
+      pressYes();
+      const press = await sentRequest(socket);
+      FakeWebSocket.history = afterForget('Listo.');
+      act(() => socket.receive(replyTo(press.id, { text: 'Listo.', erased: 'conversation' })));
+
+      await waitFor(() => expect(shownTexts()).toEqual(['[botón: Sí]', 'Listo.']));
+    });
+
+    it('keeps the conversation as it is when the answer forgot nothing', async () => {
+      const socket = await shownWithQuestion();
+      pressYes();
+      const press = await sentRequest(socket);
+      FakeWebSocket.history = afterForget(replies.notForgotten());
+      act(() => socket.receive(replyTo(press.id, { text: replies.notForgotten() })));
+      await act(async () => {});
+
+      expect(shownTexts()).toEqual([
+        ...STORED.map((message) => message.text),
+        QUESTION.text,
+        replies.notForgotten(),
+      ]);
+    });
+
+    it('keeps a message that was not sent, after the stored conversation', async () => {
+      const socket = await shownWithQuestion();
+      say('23 € cena');
+      const rejected = await sentRequest(socket);
+      act(() => socket.receive({ type: 'rejected', inReplyTo: rejected.id }));
+      pressYes();
+      const press = await sentRequest(socket, 2);
+      FakeWebSocket.history = afterForget(replies.forgotten());
+      act(() => socket.receive(replyTo(press.id, { text: replies.forgotten() })));
+
+      await waitFor(() =>
+        expect(shownTexts()).toEqual(['[botón: Sí]', replies.forgotten(), '23 € cena']),
+      );
+      expect(screen.getByText(strings.chat.notSent)).toBeTruthy();
+    });
+
+    it('drops nothing while a message still waits for its answer', async () => {
+      const socket = await shownWithQuestion();
+      pressYes();
+      const press = await sentRequest(socket);
+      say('23 € cena');
+      await sentRequest(socket, 2);
+      FakeWebSocket.history = afterForget(replies.forgotten());
+      act(() => socket.receive(replyTo(press.id, { text: replies.forgotten() })));
+      await act(async () => {});
+
+      expect(shownTexts()).toEqual([
+        ...STORED.map((message) => message.text),
+        QUESTION.text,
+        '23 € cena',
+        replies.forgotten(),
+      ]);
+    });
+
+    it('shows the stored conversation once nothing waits any more, when a message waited', async () => {
+      const socket = await shownWithQuestion();
+      pressYes();
+      const press = await sentRequest(socket);
+      say('23 € cena');
+      const asked = await sentRequest(socket, 2);
+      FakeWebSocket.history = afterForget(replies.forgotten());
+      act(() => socket.receive(replyTo(press.id, { text: replies.forgotten() })));
+      await act(async () => {});
+      const answer = 'Apuntado: 23,00 € en restaurantes.';
+      FakeWebSocket.history = [
+        ...afterForget(replies.forgotten()),
+        stored({ id: 8, text: '23 € cena' }),
+        stored({ id: 9, from: 'anomander', text: answer, channelRef: 'desktop:stored-9' }),
+      ];
+      act(() => socket.receive(replyTo(asked.id, { text: answer })));
+
+      await waitFor(() =>
+        expect(shownTexts()).toEqual(['[botón: Sí]', replies.forgotten(), '23 € cena', answer]),
+      );
+    });
+
+    describe('when the window is shown again', () => {
+      let visibility: DocumentVisibilityState = 'visible';
+      beforeEach(() => {
+        visibility = 'visible';
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          get: () => visibility,
+        });
+      });
+      afterEach(() => {
+        Reflect.deleteProperty(document, 'visibilityState');
+      });
+      const hideAndShow = async (): Promise<void> => {
+        for (const state of ['hidden', 'visible'] as const) {
+          visibility = state;
+          act(() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+        }
+        await act(async () => {});
+      };
+
+      it('shows the stored conversation again, so a forget made in Telegram is gone', async () => {
+        await shownWithQuestion();
+        FakeWebSocket.history = afterForget(replies.forgotten()).map((message) => ({
+          ...message,
+          door: 'telegram' as const,
+        }));
+        await hideAndShow();
+
+        await waitFor(() => expect(shownTexts()).toEqual(['[botón: Sí]', replies.forgotten()]));
+      });
+
+      /** The history requests `socket` was sent, answered by hand. */
+      const historyAsks = (socket: FakeWebSocket) =>
+        socket.requests.filter((request) => request.type === 'history');
+      /** The chat with the shell's sign that it showed the window, answered by hand. */
+      const withShellSign = async () => {
+        let shellShown: () => void = () => {};
+        FakeWebSocket.history = null;
+        render(
+          <ChatScreen
+            daemon={RUNNING}
+            channel={CHANNEL}
+            subscribeShown={(shown) => {
+              shellShown = shown;
+              return () => {};
+            }}
+          />,
+        );
+        const socket = FakeWebSocket.last;
+        act(() => socket.open());
+        const [first] = await waitFor(() => {
+          const asks = historyAsks(socket);
+          expect(asks).toHaveLength(1);
+          return asks;
+        });
+        act(() =>
+          socket.receive({ type: 'history', inReplyTo: first?.id ?? '', messages: STORED }),
+        );
+        await waitFor(() => expect(shownTexts()).toHaveLength(4));
+        return { socket, shellShown: () => act(() => shellShown()) };
+      };
+
+      it('B56: the page saying so too soon after asks nothing; a later shell sign or a hide asks again', async () => {
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1_000_000);
+        try {
+          const { socket, shellShown } = await withShellSign();
+          const answer = (index: number) =>
+            act(() =>
+              socket.receive({
+                type: 'history',
+                inReplyTo: historyAsks(socket)[index]?.id ?? '',
+                messages: STORED,
+              }),
+            );
+          shellShown();
+          await waitFor(() => expect(historyAsks(socket)).toHaveLength(2));
+          answer(1);
+          await act(async () => {});
+
+          // The page's own sign of the same show, never hidden in between.
+          now.mockReturnValue(1_000_500);
+          act(() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+          await act(async () => {});
+          expect(historyAsks(socket)).toHaveLength(2);
+
+          // The shell again is a new show, however soon.
+          shellShown();
+          await waitFor(() => expect(historyAsks(socket)).toHaveLength(3));
+          answer(2);
+          await act(async () => {});
+          await hideAndShow();
+          expect(historyAsks(socket)).toHaveLength(4);
+        } finally {
+          now.mockRestore();
+        }
+      });
+
+      it('B56: asks again once the connection is back when the stored conversation did not come', async () => {
+        const { socket } = await withShellSign();
+        await hideAndShow();
+        expect(historyAsks(socket)).toHaveLength(2);
+        act(() => socket.drop());
+        await waitFor(() => expect(FakeWebSocket.last).not.toBe(socket), { timeout: 3000 });
+        const back = FakeWebSocket.last;
+        act(() => back.open());
+
+        await waitFor(() => expect(historyAsks(back)).toHaveLength(1));
+      });
+
+      it('drops nothing while a message still waits for its answer', async () => {
+        const socket = await shownWithQuestion();
+        say('23 € cena');
+        await sentRequest(socket);
+        FakeWebSocket.history = [];
+        await hideAndShow();
+
+        expect(shownTexts()).toEqual([
+          ...STORED.map((message) => message.text),
+          QUESTION.text,
+          '23 € cena',
+        ]);
+      });
+
+      it('replaces nothing when a message was said before the stored conversation came', async () => {
+        const socket = await shownWithQuestion();
+        FakeWebSocket.history = null;
+        await hideAndShow();
+        const asked = await sentRequest(socket);
+        expect(asked.type).toBe('history');
+        say('23 € cena');
+        await sentRequest(socket, 2);
+        act(() => socket.receive({ type: 'history', inReplyTo: asked.id, messages: [] }));
+        await act(async () => {});
+
+        expect(shownTexts()).toEqual([
+          ...STORED.map((message) => message.text),
+          QUESTION.text,
+          '23 € cena',
+        ]);
+      });
+
+      it('still offers a web search that was not pressed', async () => {
+        render(<ChatScreen daemon={RUNNING} channel={CHANNEL} onAddWebSearch={async () => true} />);
+        const socket = FakeWebSocket.last;
+        act(() => socket.open());
+        say('Búscame una silla');
+        const request = await sentRequest(socket);
+        act(() =>
+          socket.receive(
+            replyTo(request.id, { text: 'Falta la búsqueda web.', offer: 'web_search' }),
+          ),
+        );
+        FakeWebSocket.history = [
+          stored({ id: 1, text: 'Búscame una silla' }),
+          stored({
+            id: 2,
+            from: 'anomander',
+            text: 'Falta la búsqueda web.',
+            channelRef: 'desktop:2',
+          }),
+        ];
+        await hideAndShow();
+
+        expect(screen.getByRole('button', { name: strings.chat.addWebSearch })).toBeTruthy();
+      });
+
+      /** The connection is lost with `send` on its way, and opened again on a new socket. */
+      const lostAndBack = async (socket: FakeWebSocket, send: () => void, shown: string) => {
+        send();
+        await sentRequest(socket);
+        act(() => socket.drop());
+        await waitFor(() => expect(screen.getByText(shown)).toBeTruthy());
+        await waitFor(() => expect(FakeWebSocket.last).not.toBe(socket), { timeout: 3000 });
+        act(() => FakeWebSocket.last.open());
+      };
+
+      it('keeps a message it cannot know arrived, which the daemon may not have', async () => {
+        const socket = await shownWithQuestion();
+        await lostAndBack(socket, () => say('23 € cena'), strings.chat.unknown);
+        FakeWebSocket.history = [...STORED, QUESTION];
+        await hideAndShow();
+
+        expect(shownTexts()).toContain('23 € cena');
+        expect(screen.getByText(strings.chat.unknown)).toBeTruthy();
+      });
+
+      it('keeps a press it cannot know arrived', async () => {
+        const socket = await shownWithQuestion();
+        await lostAndBack(socket, pressYes, strings.chat.pressUnknown);
+        FakeWebSocket.history = [...STORED, QUESTION];
+        await hideAndShow();
+
+        expect(screen.getByText(strings.chat.pressUnknown)).toBeTruthy();
+      });
+    });
+  });
+
+  describe('Borrar conversación', () => {
+    const erase = (): HTMLButtonElement =>
+      screen.getByRole('button', { name: strings.chat.clearConversation });
+
+    const shownWithHistory = async (): Promise<FakeWebSocket> => {
+      FakeWebSocket.history = STORED;
+      const socket = openChat();
+      await waitFor(() => expect(shownTexts()).toHaveLength(4));
+      return socket;
+    };
+
+    it('is not offered while there is nothing to erase', () => {
+      openChat();
+
+      expect(screen.queryByRole('button', { name: strings.chat.clearConversation })).toBeNull();
+    });
+
+    it('asks first, sends nothing on no, and empties the chat once the daemon is done', async () => {
+      const socket = await shownWithHistory();
+      fireEvent.click(erase());
+
+      expect(screen.getByText(strings.chat.confirmClear)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: strings.chat.keepConversation }));
+      expect(screen.queryByText(strings.chat.confirmClear)).toBeNull();
+      expect(socket.sent).toEqual([]);
+
+      fireEvent.click(erase());
+      fireEvent.click(screen.getByRole('button', { name: strings.chat.confirmClearYes }));
+      const request = await sentRequest(socket);
+      expect(request).toEqual({ type: 'clear_history', id: request.id });
+      expect(shownTexts()).toHaveLength(4);
+
+      act(() => socket.receive({ type: 'done', inReplyTo: request.id }));
+      await waitFor(() => expect(screen.getByText(strings.chat.emptyTitle)).toBeTruthy());
+      expect(within(screen.getByRole('log')).queryAllByRole('listitem')).toEqual([]);
+      expect(screen.queryByText(strings.chat.confirmClear)).toBeNull();
+    });
+
+    it('keeps the messages and says so when it was not erased', async () => {
+      const socket = await shownWithHistory();
+      fireEvent.click(erase());
+      fireEvent.click(screen.getByRole('button', { name: strings.chat.confirmClearYes }));
+      const request = await sentRequest(socket);
+      act(() => socket.receive({ type: 'rejected', inReplyTo: request.id }));
+
+      expect((await screen.findByRole('alert')).textContent).toBe(strings.chat.clearFailed);
+      expect(shownTexts()).toHaveLength(4);
+    });
+
+    it('keeps the messages and says it cannot know when the connection is lost', async () => {
+      const socket = await shownWithHistory();
+      fireEvent.click(erase());
+      fireEvent.click(screen.getByRole('button', { name: strings.chat.confirmClearYes }));
+      await sentRequest(socket);
+      act(() => socket.drop());
+
+      expect((await screen.findByRole('alert')).textContent).toBe(strings.chat.clearUnknown);
+      expect(shownTexts()).toHaveLength(4);
+    });
+
+    it('cannot be pressed while an answer is owed or the connection is not open', async () => {
+      const socket = await shownWithHistory();
+      say('23 € cena');
+      const request = await sentRequest(socket);
+
+      expect(erase().disabled).toBe(true);
+      act(() => socket.receive({ type: 'done', inReplyTo: request.id }));
+      expect(erase().disabled).toBe(false);
+      act(() => socket.drop());
+      expect(erase().disabled).toBe(true);
+    });
+  });
+});
+
+describe('reading the conversation (DK-21)', () => {
+  /** A reply to the text `said`, sent by the daemon at `sentAt`. */
+  const answered = async (socket: FakeWebSocket, said: string, sentAt: string, text: string) => {
+    say(said);
+    const request = await sentRequest(socket, socket.requests.length + 1);
+    act(() => socket.receive(replyTo(request.id, { sentAt, text })));
+  };
+  const clock = (at: string, withDay: boolean) =>
+    new Intl.DateTimeFormat('es-ES', {
+      ...(withDay ? { day: 'numeric', month: 'short' } : {}),
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(at));
+
+  it('shows when each message was sent, in local time, with the day when it was not today', async () => {
+    const socket = openChat();
+    const now = new Date().toISOString();
+    await answered(socket, '23 € cena', now, 'Apuntado.');
+    await answered(socket, '5 € café', '2026-01-10T10:00:00.000Z', 'Apuntado también.');
+
+    const times = [...screen.getByRole('log').querySelectorAll('time')];
+    expect(times.map((time) => time.dateTime.slice(0, 10))).toEqual([
+      now.slice(0, 10),
+      now.slice(0, 10),
+      now.slice(0, 10),
+      '2026-01-10',
+    ]);
+    expect(times[1]?.textContent).toBe(clock(now, false));
+    expect(times[3]?.textContent).toBe(clock('2026-01-10T10:00:00.000Z', true));
+  });
+
+  it('copies a message with its own button and says it did', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const socket = openChat();
+    await answered(socket, '23 € cena', new Date().toISOString(), 'Apuntado: 23,00 €.');
+
+    const copy = screen.getAllByRole('button', { name: strings.chat.copy });
+    expect(copy).toHaveLength(2);
+    fireEvent.click(copy[1] as HTMLElement);
+
+    expect(writeText).toHaveBeenCalledWith('Apuntado: 23,00 €.');
+    expect(await screen.findByText(strings.chat.copied)).toBeTruthy();
+  });
+
+  it('copies nothing and stays as it was when the clipboard refuses at once (B70)', async () => {
+    const writeText = vi.fn((_text: string): Promise<void> => {
+      throw new DOMException('Not allowed', 'NotAllowedError');
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const errors: unknown[] = [];
+    const caught = (event: ErrorEvent) => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener('error', caught);
+    const socket = openChat();
+    await answered(socket, '23 € cena', new Date().toISOString(), 'Apuntado: 23,00 €.');
+
+    try {
+      fireEvent.click(screen.getAllByRole('button', { name: strings.chat.copy })[1] as HTMLElement);
+      await act(async () => {});
+    } finally {
+      window.removeEventListener('error', caught);
+    }
+
+    expect(writeText).toHaveBeenCalledWith('Apuntado: 23,00 €.');
+    expect(errors).toEqual([]);
+    expect(screen.queryByText(strings.chat.copied)).toBeNull();
+    expect(screen.getAllByRole('button', { name: strings.chat.copy })).toHaveLength(2);
+  });
+
+  it('copies nothing and stays as it was when the clipboard refuses later', async () => {
+    const writeText = vi.fn(async (_text: string) => {
+      throw new DOMException('Not allowed', 'NotAllowedError');
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const socket = openChat();
+    await answered(socket, '23 € cena', new Date().toISOString(), 'Apuntado: 23,00 €.');
+
+    fireEvent.click(screen.getAllByRole('button', { name: strings.chat.copy })[1] as HTMLElement);
+    await act(async () => {});
+
+    expect(writeText).toHaveBeenCalledWith('Apuntado: 23,00 €.');
+    expect(screen.queryByText(strings.chat.copied)).toBeNull();
+  });
+
+  it('shows a message whose time is not a valid date, without a time (B70)', async () => {
+    const socket = openChat();
+    await answered(socket, '23 € cena', 'no es una fecha', 'Apuntado.');
+
+    expect(screen.getByText('Apuntado.')).toBeTruthy();
+    const times = [...screen.getByRole('log').querySelectorAll('time')];
+    expect(times.map((time) => time.dateTime)).not.toContain('no es una fecha');
+    expect(screen.getAllByRole('button', { name: strings.chat.copy })).toHaveLength(2);
+  });
+
+  it('finds words in the loaded conversation, ignoring case and accents, and highlights them', async () => {
+    const socket = openChat();
+    await answered(socket, '23 € cena', new Date().toISOString(), 'Apuntado: la Cena del día.');
+
+    const search = screen.getByRole('searchbox', { name: strings.chat.search });
+    fireEvent.change(search, { target: { value: 'cena' } });
+    const marks = () =>
+      [...screen.getByRole('log').querySelectorAll('mark')].map((mark) => mark.textContent);
+    expect(marks()).toEqual(['cena', 'Cena']);
+    expect(screen.getByText(strings.chat.searchCount(2))).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'DIA' } });
+    expect(marks()).toEqual(['día']);
+
+    fireEvent.change(search, { target: { value: 'pizza' } });
+    expect(marks()).toEqual([]);
+    expect(screen.getByText(strings.chat.searchCount(0))).toBeTruthy();
+  });
+
+  it('highlights the words of a web address too, and it still opens (B25)', async () => {
+    const onOpenLink = vi.fn();
+    render(<ChatScreen daemon={RUNNING} channel={CHANNEL} onOpenLink={onOpenLink} />);
+    act(() => FakeWebSocket.last.open());
+    const socket = FakeWebSocket.last;
+    await answered(
+      socket,
+      '¿dónde?',
+      new Date().toISOString(),
+      'Mira https://example.com/tienda ya.',
+    );
+
+    fireEvent.change(screen.getByRole('searchbox', { name: strings.chat.search }), {
+      target: { value: 'tienda ya' },
+    });
+
+    const marks = [...screen.getByRole('log').querySelectorAll('mark')];
+    expect(marks.map((mark) => mark.textContent)).toEqual(['tienda', ' ya']);
+    expect(marks[0]?.closest('a')).not.toBeNull();
+    expect(screen.getByText(strings.chat.searchCount(1))).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'https://example.com/tienda' }));
+    expect(onOpenLink).toHaveBeenCalledWith('https://example.com/tienda');
+  });
+
+  it('Esc in a search with words leaves the answer owed running (DK-19)', async () => {
+    const socket = openChat();
+    await answered(socket, '23 € cena', new Date().toISOString(), 'Apuntado.');
+    say('¿qué tiempo hace?');
+    await sentRequest(socket, socket.requests.length + 1);
+    const sent = socket.requests.length;
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: strings.chat.stopTurn })).not.toBeNull(),
+    );
+    const search = screen.getByRole('searchbox', { name: strings.chat.search });
+    fireEvent.change(search, { target: { value: 'cena' } });
+
+    fireEvent.keyDown(search, { key: 'Escape' });
+
+    expect(socket.requests).toHaveLength(sent);
   });
 });

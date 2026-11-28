@@ -12,6 +12,7 @@ import {
   decisionButtons,
   formatAmount,
   formatDate,
+  getCurrency,
   type PrincipalText,
   type RouteKind,
   strings,
@@ -25,10 +26,18 @@ import {
   capabilityContext,
 } from '../capabilities/capability.ts';
 import { CAPABILITIES } from '../capabilities/registry.ts';
-import type { RecentTurn } from '../conversation/recent-turns.ts';
+import { RECENT_TURN_MAX_AGE_MS, type RecentTurn } from '../conversation/recent-turns.ts';
+import { acceptCorrection, askUndoCorrection, withUndoButton } from '../decisions/correction.ts';
+import { verifiedReply } from '../decisions/register-expense-decision.ts';
 import { type PatternOffers, thenOfferPattern } from '../patterns/pattern-offers.ts';
 import type { ConnectedTool, Logger, MemoryFact, TextInterpreter } from '../processor/ports.ts';
 import { checkedPhrasing, type ReplyPhraser } from '../processor/reply-phraser.ts';
+import {
+  amendExpense,
+  closeAmendDecisions,
+  openAmendExpenseDecision,
+  recentExpenses,
+} from '../store/amend-expense.ts';
 import {
   openCreateCategoryDecision,
   openForgetHistoryDecision,
@@ -126,6 +135,11 @@ export const createTextExpenseHandler = (deps: TextExpenseDeps): TextHandler => 
 
     const today = todayIn(timeZone, now());
     const categories = listCategories(db);
+    // R-7 AC7: the expenses registered in the time of the recent turns, for a correction to name.
+    const expenses = recentExpenses(
+      db,
+      new Date(now().getTime() - RECENT_TURN_MAX_AGE_MS).toISOString(),
+    );
     const interpretation = await interpreter({
       text: message.text,
       today,
@@ -137,6 +151,7 @@ export const createTextExpenseHandler = (deps: TextExpenseDeps): TextHandler => 
       connected: await connected(),
       // DK-14 AC3: what ANOMANDER did lately, bounded by code.
       history: historyForPrompt(db, timeZone, now()),
+      expenses,
     });
 
     // R-23 AC1-AC3: the lasting facts of an interpreted message are remembered; a failure to
@@ -144,13 +159,17 @@ export const createTextExpenseHandler = (deps: TextExpenseDeps): TextHandler => 
     const remember = (facts: readonly MemoryFact[]) => {
       for (const fact of facts) {
         try {
-          saveMemory(db, {
-            ...fact,
-            message: message.text,
-            source: message.channelRef,
-            receivedAt: message.receivedAt,
-            now: now().toISOString(),
-          });
+          saveMemory(
+            db,
+            {
+              ...fact,
+              message: message.text,
+              source: message.channelRef,
+              receivedAt: message.receivedAt,
+              now: now().toISOString(),
+            },
+            logger,
+          );
         } catch (error) {
           logger.error('memory not saved', {
             channelRef: message.channelRef,
@@ -168,7 +187,10 @@ export const createTextExpenseHandler = (deps: TextExpenseDeps): TextHandler => 
     // DK-13 AC1: a look or a task on the computer asked where it cannot be done.
     if (interpretation.kind === 'route_elsewhere') return { text: strings.routeInApp() };
     // T17: a lookup on the internet never goes to the computer; code says how to add a search.
-    if (interpretation.kind === 'no_web_search') return { text: strings.webSearchMissing() };
+    // DK-11 AC13: the app offers to add it in one press.
+    if (interpretation.kind === 'no_web_search') {
+      return { text: strings.webSearchMissing(), offer: 'web_search' };
+    }
     // R-24 AC3: a validated capability call is carried out by its capability's handler.
     if (interpretation.kind === 'capability') return interpretation.call.carryOut(message, env);
     // R-16: open conversation gets its reply; only its lasting facts are persisted.
@@ -291,6 +313,55 @@ export const createTextExpenseHandler = (deps: TextExpenseDeps): TextHandler => 
         },
       };
     }
+    // R-7 AC7: a correction typed without "Corregir". The processor only pointed at the expense
+    // and the values; code takes only a given expense still current and the values written.
+    if (interpretation.kind === 'expense_correct') {
+      if (expenses.length === 0) return { text: strings.nothingToCorrect() };
+      const { expenseId } = interpretation;
+      if (expenseId === null) return { text: strings.whichExpense() };
+      const correction = acceptCorrection({
+        text: message.text,
+        inferences: interpretation.inferences,
+        categories,
+        today,
+        channelRef: message.channelRef,
+        logger,
+      });
+      if (Object.keys(correction).length === 0) return { text: strings.askCorrection() };
+      const at = now().toISOString();
+      const { actionId, text, undoId, undoProposalId } = db.transaction(() => {
+        const amended = amendExpense(db, {
+          expenseId,
+          proposalId: null,
+          correction,
+          source: message.channelRef,
+          receivedAt: message.receivedAt,
+          now: at,
+        });
+        // R-7 AC8: the buttons under the corrected expense's reply are closed.
+        closeAmendDecisions(db, expenseId);
+        // R-7 AC9: the reply carries "Deshacer", which puts back the values before this one.
+        const asked = askUndoCorrection(db, {
+          expenseId,
+          restore: amended.restore,
+          source: message.channelRef,
+          now: at,
+        });
+        return {
+          actionId: amended.actionId,
+          text: asked.text,
+          undoId: asked.decisionId,
+          undoProposalId: asked.proposalId,
+        };
+      })();
+      // B79: an S-12 this correction leads to names its "Deshacer", which withdraws it.
+      return thenOfferPattern(
+        withUndoButton(db, verifiedReply(db, actionId, text, now, logger), undoId, logger),
+        expenseId,
+        deps.patterns,
+        undoProposalId,
+      );
+    }
     // R-12 AC4: the daily AI budget is spent; nothing was stored.
     if (interpretation.kind === 'budget_exhausted') return { text: strings.textLimitReached() };
     // R-22 AC1: the processor failed before anything was stored.
@@ -384,6 +455,8 @@ export const createTextExpenseHandler = (deps: TextExpenseDeps): TextHandler => 
     const { expenseId, actionId, ask } = db.transaction(() => {
       const registered = registerTextExpense(db, {
         total_cents: total,
+        // DK-25: one currency per principal, whatever symbol the message wrote.
+        currency: getCurrency(),
         merchant,
         occurred_on: occurredOn,
         category: categorization.category,
@@ -405,29 +478,49 @@ export const createTextExpenseHandler = (deps: TextExpenseDeps): TextHandler => 
     const stored = readExpense(db, expenseId);
     const text =
       stored.merchant === null
-        ? await phrase(strings.registeredNoMerchant(stored.total_cents, stored.category), [
-            formatAmount(stored.total_cents),
+        ? await phrase(strings.registeredNoMerchant(stored.total, stored.category), [
+            formatAmount(stored.total),
             stored.category ?? uncategorized(),
           ])
-        : await phrase(strings.registered(stored.total_cents, stored.merchant, stored.category), [
-            formatAmount(stored.total_cents),
+        : await phrase(strings.registered(stored.total, stored.merchant, stored.category), [
+            formatAmount(stored.total),
             stored.merchant,
             stored.category ?? uncategorized(),
           ]);
 
-    // R-9 AC2: the delivery of the expense reply verifies the action, without the S-15 after it.
+    // R-7 AC4: the reply carries "Deshacer" and "Corregir", a question about this expense.
+    const amendOptions = [buttons.undo, buttons.correct];
+    const amendId = openAmendExpenseDecision(db, {
+      expenseId,
+      source: message.channelRef,
+      question: text,
+      options: amendOptions,
+      now: now().toISOString(),
+    });
+    const amendButtons = decisionButtons(amendId, amendOptions);
+
+    // R-9 AC2: the delivery of the expense reply verifies the action, without the S-15 after it;
+    // R-17 AC2: it is the message that shows the question.
     const verify = (delivery: Delivery) => {
       if (!recordReplyDelivery(db, actionId, delivery, text, now().toISOString())) {
         logger.warn('reply delivery already recorded', { actionId });
       }
+      if (!recordDecisionMessage(db, amendId, delivery.channelRef)) {
+        logger.warn('decision message already recorded', { decisionId: amendId });
+      }
     };
     // R-13 AC2: S-12 follows as its own message when this expense completes a pattern.
-    if (ask === null)
-      return thenOfferPattern({ text, onDelivered: verify }, expenseId, deps.patterns);
-    // R-18 AC3: one message, the expense reply then S-15, with the S-15 buttons.
+    if (ask === null) {
+      return thenOfferPattern(
+        { text, buttons: amendButtons, onDelivered: verify },
+        expenseId,
+        deps.patterns,
+      );
+    }
+    // R-18 AC3: one message, the expense reply then S-15, with the S-15 buttons, then R-7 AC4's.
     return {
       text: `${text}\n${ask.question}`,
-      buttons: ask.buttons,
+      buttons: [...ask.buttons, ...amendButtons],
       onDelivered: (delivery) => {
         verify(delivery);
         ask.shown(delivery);

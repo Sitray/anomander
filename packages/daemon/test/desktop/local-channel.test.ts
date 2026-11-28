@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -6,7 +6,9 @@ import {
   type ChatEvent,
   type ChatReply,
   type ChatRequest,
+  HISTORY_LIMIT,
   LOCAL_CHANNEL_PROTOCOL,
+  strings,
   WEB_SEARCH_CONNECTION,
 } from '@anomander/protocol';
 import {
@@ -15,7 +17,7 @@ import {
   startFakeTelegramApi,
   updates,
 } from '@anomander/telegram/fake-telegram-api';
-import type { AssistantMessage, Context } from '@earendil-works/pi-ai';
+import type { AssistantMessage, Context, Credential } from '@earendil-works/pi-ai';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import {
@@ -24,16 +26,20 @@ import {
   startAnomander,
   startSetupGuide,
 } from '../../src/app.ts';
+import { createFileCredentialStore } from '../../src/auth/file-credential-store.ts';
+import type { ModelLogin } from '../../src/auth/telegram-login.ts';
 import { loadConfig } from '../../src/config.ts';
 import type { Connection } from '../../src/connections/connection.ts';
 import { connectionTaskPrompt } from '../../src/connections/task.ts';
 import { computerPlannerPrompt } from '../../src/processor/computer-planner.ts';
-import { RECEIPT_READER_PROMPT } from '../../src/processor/receipt-reader.ts';
+import { receiptReaderPrompt } from '../../src/processor/receipt-reader.ts';
 import { replyPhraserPrompt } from '../../src/processor/reply-phraser.ts';
 import { screenReaderPrompt } from '../../src/processor/screen-reader.ts';
 import { textInterpreterPrompt } from '../../src/processor/text-interpreter.ts';
-import { openDatabase } from '../../src/store/database.ts';
-import { saveMemory } from '../../src/store/memory.ts';
+import { recordMessages } from '../../src/store/conversation.ts';
+import { applyMigrations, openDatabase } from '../../src/store/database.ts';
+import { recordAction } from '../../src/store/history.ts';
+import { forgetMemories, saveMemory } from '../../src/store/memory.ts';
 
 // DK-3 and DK-4 (docs/desktop-prd.md): a real WebSocket client, as the desktop app's window is,
 // against the local channel of a started daemon, with the fake Telegram API, a SQLite file and
@@ -48,6 +54,9 @@ const S19 = 'Esa pregunta ya no está abierta.';
 const SEEN = 'Tienes abierto un correo de Marta sobre la cena del viernes.';
 const CLICK = { kind: 'click', x: 512, y: 80, double: false, target: 'Enviar' };
 const NOT_SEEN = 'No he podido ver tu pantalla. ¿Me lo vuelves a pedir en un rato?';
+/** DK-23 AC5: the setup guide in the app's chat while no model is set: about the window. */
+const APP_GUIDE =
+  '¡Hola! Me falta:\n- Elegir el modelo: abre Configuración, en la barra de arriba.';
 
 let scratch: string;
 let api: FakeTelegramApi;
@@ -63,6 +72,8 @@ let interpreted: {
 }[];
 /** What the text interpreter answers instead of an expense, as its JSON text (DK-13). */
 let routed: string | undefined;
+/** What the text interpreter waits for before it answers. */
+let interpreting: Promise<void>;
 /** The contexts the computer planner received. */
 let plans: Context[];
 /** What the computer planner answers, as the text of its response. */
@@ -85,7 +96,7 @@ type Log = (message: string, fields?: Record<string, unknown>) => void;
 let logger: { info: Mock<Log>; warn: Mock<Log>; error: Mock<Log> };
 
 const complete = async (_model: string, context: Context): Promise<AssistantMessage> => {
-  if (context.systemPrompt === RECEIPT_READER_PROMPT) {
+  if (context.systemPrompt === receiptReaderPrompt()) {
     return recorded('receipt-reader/lines-mismatch');
   }
   const reply = recorded('text-interpreter/expense-23-space-euro');
@@ -107,6 +118,7 @@ const complete = async (_model: string, context: Context): Promise<AssistantMess
   }
   const [turn] = context.messages;
   if (typeof turn?.content === 'string') interpreted.push(JSON.parse(turn.content));
+  await interpreting;
   return routed === undefined ? reply : { ...reply, content: [{ type: 'text', text: routed }] };
 };
 
@@ -249,6 +261,7 @@ beforeEach(async () => {
   sockets = [];
   interpreted = [];
   routed = undefined;
+  interpreting = Promise.resolve();
   screens = [];
   plans = [];
   planned = async () => JSON.stringify(CLICK);
@@ -350,7 +363,14 @@ describe('the chat over the local channel', () => {
     const chat = await client(await start());
 
     const answer = reply(await chat.ask({ type: 'text', text: '23 € cena' }));
-    expect(answer).toMatchObject({ text: PHRASED, buttons: [] });
+    // R-7 AC4: the same "Deshacer" and "Corregir" as in Telegram.
+    expect(answer).toMatchObject({
+      text: PHRASED,
+      buttons: [
+        { label: 'Deshacer', data: 'decision:1:0' },
+        { label: 'Corregir', data: 'decision:1:1' },
+      ],
+    });
     expect(answer.channelRef).toMatch(/^desktop:[0-9a-f-]{36}$/);
 
     await vi.waitFor(() =>
@@ -371,6 +391,16 @@ describe('the chat over the local channel', () => {
     const chat = await client(await start());
     expect(reply(await chat.ask({ type: 'text', text: '/start' })).text).toBe('¡Hola!');
     expect(interpreted).toEqual([]);
+  });
+
+  it('R-29 AC4: /exportar in the app gets S-81 and exports nothing', async () => {
+    const chat = await client(await start());
+    expect(reply(await chat.ask({ type: 'text', text: '/exportar' }))).toMatchObject({
+      text: 'De momento la exportación solo llega por Telegram: escribe /exportar allí.',
+    });
+    expect(interpreted).toEqual([]);
+    expect(api.sent).toEqual([]);
+    expect(existsSync(join(scratch, 'exports'))).toBe(false);
   });
 
   it('DK-4 AC2, AC3: a dropped image is a receipt; its question shows its buttons, and a decision answered in the app is closed in Telegram too (S-19)', async () => {
@@ -404,6 +434,9 @@ describe('the chat over the local channel', () => {
     expect(query('SELECT total_cents FROM expenses')).toHaveLength(1);
   });
 
+  // B57: the image over the 20 MiB cap is about 28 MB of base64 sent, framed and parsed over the
+  // socket. Alone this takes under a second; under a full parallel run it can pass the default
+  // 5 s. No timer is involved, so fake timers cannot help, and the cap fixes the size.
   it('DK-4 AC2: inputs R-20 does not support get the same replies as in Telegram', async () => {
     const chat = await client(await start());
     const sendFile = async (mimeType: string, data = 'AAAA') =>
@@ -417,7 +450,7 @@ describe('the chat over the local channel', () => {
       'La imagen es demasiado grande. ¿Me mandas una foto más ligera?',
     );
     expect(query('SELECT id FROM documents')).toEqual([]);
-  });
+  }, 30_000);
 
   it('DK-4 AC4: turns from Telegram and from the app are the same recent context', async () => {
     const chat = await client(await start());
@@ -441,7 +474,7 @@ describe('the chat over the local channel', () => {
     ]);
   });
 
-  it('DK-4 AC5: a message ANOMANDER sends unasked goes to Telegram only', async () => {
+  it('DK-4 AC5: the reply to a Telegram input (S-10) goes to Telegram only, never to the app', async () => {
     const daemon = await start();
     const chat = await client(daemon);
     // R-12 AC2, AC3: a receipt over the cap is queued; S-10 goes out unasked, once.
@@ -474,7 +507,925 @@ describe('the chat over the local channel', () => {
     const chat = await client(guide);
 
     const sent = await api.waitForSent(1);
-    expect(reply(await chat.ask({ type: 'text', text: 'hola' })).text).toBe(sent[0]?.text);
+    expect(reply(await chat.ask({ type: 'text', text: 'hola' })).text).toBe(APP_GUIDE);
+    // Telegram keeps its own guide (R-28), with `.env`.
+    expect(sent[0]?.text).toContain('ANOMANDER_MODEL');
+  });
+});
+
+// DK-16 (docs/desktop-prd.md): the conversation is kept in the local database, from both doors;
+// the app asks for it when its chat is empty and can erase it.
+describe('the stored conversation (DK-16)', () => {
+  const history = async (chat: Awaited<ReturnType<typeof client>>, limit?: number) => {
+    const event = await chat.ask({ type: 'history', ...(limit === undefined ? {} : { limit }) });
+    if (event.type !== 'history') throw new Error(`expected history, got ${JSON.stringify(event)}`);
+    return event.messages;
+  };
+  const AT = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/);
+
+  it('S2, S4: keeps the messages of both doors and answers history with them, oldest first', async () => {
+    const chat = await client(await start());
+
+    const answer = reply(await chat.ask({ type: 'text', text: '23 € cena' }));
+    api.push(updates.text({ chatId: PRINCIPAL }, '23 € merienda'));
+    const [sent] = await api.waitForSent(1);
+    const question = reply(await chat.ask({ type: 'receipt', images: [png()], caption: 'cena' }));
+
+    expect(await history(chat)).toEqual([
+      {
+        id: expect.any(Number),
+        from: 'principal',
+        door: 'app',
+        text: '23 € cena',
+        buttons: [],
+        channelRef: null,
+        at: AT,
+      },
+      {
+        id: expect.any(Number),
+        from: 'anomander',
+        door: 'app',
+        text: PHRASED,
+        buttons: answer.buttons,
+        channelRef: answer.channelRef,
+        at: AT,
+      },
+      {
+        id: expect.any(Number),
+        from: 'principal',
+        door: 'telegram',
+        text: '23 € merienda',
+        buttons: [],
+        channelRef: null,
+        at: AT,
+      },
+      {
+        id: expect.any(Number),
+        from: 'anomander',
+        door: 'telegram',
+        text: PHRASED,
+        buttons: [
+          { label: 'Deshacer', data: 'decision:2:0' },
+          { label: 'Corregir', data: 'decision:2:1' },
+        ],
+        channelRef: `telegram:${sent?.messageId}`,
+        at: AT,
+      },
+      {
+        id: expect.any(Number),
+        from: 'principal',
+        door: 'app',
+        text: '[foto de ticket] cena',
+        buttons: [],
+        channelRef: null,
+        at: AT,
+      },
+      {
+        id: expect.any(Number),
+        from: 'anomander',
+        door: 'app',
+        text: question.text,
+        buttons: question.buttons,
+        channelRef: question.channelRef,
+        at: AT,
+      },
+    ]);
+    // No image is kept.
+    expect(query('SELECT text FROM conversation').map((row) => JSON.stringify(row))).not.toContain(
+      png().data,
+    );
+  });
+
+  it('S4: limit returns the latest messages, at most HISTORY_LIMIT (500)', async () => {
+    const db = openDatabase(join(scratch, 'anomander.db'));
+    applyMigrations(db);
+    const at = new Date().toISOString();
+    for (let i = 1; i <= 501; i++) {
+      recordMessages(db, [
+        { from: 'principal', door: 'app', text: `mensaje ${i}`, buttons: [], channelRef: null, at },
+      ]);
+    }
+    db.close();
+    const chat = await client(await start());
+
+    const all = await history(chat);
+    expect(all).toHaveLength(HISTORY_LIMIT);
+    expect(all[0]?.text).toBe('mensaje 2');
+    expect(all.at(-1)?.text).toBe('mensaje 501');
+    expect((await history(chat, 2)).map(({ text }) => text)).toEqual([
+      'mensaje 500',
+      'mensaje 501',
+    ]);
+    expect(await history(chat, 10_000)).toHaveLength(HISTORY_LIMIT);
+    expect((await chat.ask({ type: 'history', limit: 0 })).type).toBe('rejected');
+  });
+
+  it('S3: after a restart, the interpreter gets the turns of the last 30 minutes again', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    await anomander?.stop();
+    anomander = undefined;
+
+    const again = await client(await start());
+    await again.ask({ type: 'text', text: '23 € comida' });
+
+    expect(interpreted.at(-1)?.recent).toEqual([{ principal: '23 € cena', reply: PHRASED }]);
+    expect((await history(again)).map(({ text }) => text)).toEqual([
+      '23 € cena',
+      PHRASED,
+      '23 € comida',
+      PHRASED,
+    ]);
+  });
+
+  it('S5: clear_history erases the stored conversation for real and the recent turns, and answers done', async () => {
+    const marker = 'zorblaxchatmarker';
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: `23 € cena ${marker}` });
+    api.push(updates.text({ chatId: PRINCIPAL }, '23 € merienda'));
+    await api.waitForSent(1);
+    const path = join(scratch, 'anomander.db');
+    const onDisk = (): boolean =>
+      [path, `${path}-wal`].some((file) => readFileSync(file).includes(marker));
+    expect(onDisk()).toBe(true);
+
+    const id = 'clear-1';
+    chat.sendRaw(JSON.stringify({ type: 'clear_history', id }));
+    expect(await chat.answerTo(id)).toEqual({ type: 'done', inReplyTo: id });
+
+    expect(await history(chat)).toEqual([]);
+    expect(query('SELECT id FROM conversation')).toEqual([]);
+    expect(onDisk()).toBe(false);
+    await chat.ask({ type: 'text', text: '23 € comida' });
+    expect(interpreted.at(-1)?.recent).toEqual([]);
+    // Never logged.
+    expect(
+      JSON.stringify([logger.info, logger.warn, logger.error].flatMap((log) => log.mock.calls)),
+    ).not.toContain(marker);
+  });
+
+  it('B47: clear_history waits for a Telegram turn in progress, and erases it too', async () => {
+    const chat = await client(await start());
+    let release = (): void => {};
+    interpreting = new Promise<void>((resolveHeld) => {
+      release = resolveHeld;
+    });
+    api.push(updates.text({ chatId: PRINCIPAL }, '23 € merienda'));
+    await vi.waitFor(() => expect(interpreted).toHaveLength(1));
+
+    const id = 'clear-in-turn';
+    chat.sendRaw(JSON.stringify({ type: 'clear_history', id }));
+    // Answered outside the turn: once it is, the daemon has the erase too.
+    await chat.ask({ type: 'history' });
+    release();
+    await api.waitForSent(1);
+
+    expect(await chat.answerTo(id)).toEqual({ type: 'done', inReplyTo: id });
+    expect(query('SELECT id FROM conversation')).toEqual([]);
+  });
+
+  it('when the store cannot be read or erased, answers S-22 and the stored conversation stays', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    const db = new Database(join(scratch, 'anomander.db'));
+    db.exec('ALTER TABLE conversation RENAME TO conversation_moved');
+    db.close();
+
+    const failed = strings.processingFailed();
+    expect(reply(await chat.ask({ type: 'history' })).text).toBe(failed);
+    expect(reply(await chat.ask({ type: 'clear_history' })).text).toBe(failed);
+    expect(query('SELECT id FROM conversation_moved')).toHaveLength(2);
+  });
+
+  it('while setup is incomplete, history is empty and an erase answers S-22', async () => {
+    const guide = startSetupGuide(
+      { ...config({ ANOMANDER_LOCAL_TOKEN: TOKEN }), localPort: 0 },
+      { gaps: [{ kind: 'model_unset' }], telegramApiRoot: api.apiRoot, logger },
+    );
+    anomander = guide;
+    await guide.started;
+    const chat = await client(guide);
+
+    expect(await history(chat)).toEqual([]);
+    expect((await chat.ask({ type: 'clear_history' })).type).toBe('reply');
+  });
+
+  it('rejects a history or clear_history request with fields it does not know', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+
+    expect((await chat.ask({ type: 'history', limit: 'all' })).type).toBe('rejected');
+    expect((await chat.ask({ type: 'clear_history', all: true })).type).toBe('rejected');
+    expect(query('SELECT id FROM conversation')).toHaveLength(2);
+  });
+});
+
+// DK-17 (docs/desktop-prd.md): the window's "Gastos" screen asks for the expenses of a month; the
+// daemon reads them from the views of RA-1, never the tables, and computes the total itself.
+describe('the expenses of a month (DK-17)', () => {
+  /** Writes an expense straight into the database, as the views see it. */
+  const seed = (
+    expenses: {
+      on: string;
+      cents: number;
+      merchant?: string;
+      category?: string;
+      mode?: string;
+      /** `expenses.category_basis`. */
+      basis?: string;
+      status?: string;
+      lines?: number;
+      /** `expenses.currency`; `EUR` when absent. */
+      currency?: string;
+    }[],
+  ): number[] => {
+    const db = new Database(join(scratch, 'anomander.db'));
+    const at = '2026-11-20T10:00:00.000Z';
+    try {
+      return expenses.map((expense) => {
+        const document =
+          expense.lines === undefined
+            ? null
+            : db
+                .prepare(
+                  `INSERT INTO documents (kind, received_at, source, status)
+                   VALUES ('receipt', ?, 'telegram:1', 'read')`,
+                )
+                .run(at).lastInsertRowid;
+        const merchant =
+          expense.merchant === undefined
+            ? null
+            : db
+                .prepare("INSERT INTO entities (kind, name, created_at) VALUES ('merchant', ?, ?)")
+                .run(expense.merchant, at).lastInsertRowid;
+        const id = Number(
+          db
+            .prepare(
+              `INSERT INTO expenses (merchant_id, occurred_on, total_cents, currency, category_id,
+                 category_basis, mode, document_id, status, created_at)
+               VALUES (?, ?, ?, ?, (SELECT id FROM categories WHERE name = ?), ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              merchant,
+              expense.on,
+              expense.cents,
+              expense.currency ?? 'EUR',
+              expense.category ?? null,
+              expense.basis ?? null,
+              expense.mode ?? 'declared',
+              document,
+              expense.status ?? 'current',
+              at,
+            ).lastInsertRowid,
+        );
+        for (let line = 0; line < (expense.lines ?? 0); line += 1) {
+          db.prepare(
+            'INSERT INTO purchase_lines (expense_id, product_name, quantity, amount_cents) VALUES (?, ?, 1, 100)',
+          ).run(id, `LINEA ${line}`);
+        }
+        return id;
+      });
+    } finally {
+      db.close();
+    }
+  };
+
+  it('answers the month asked: its current expenses with their modes, the total computed, pending apart', async () => {
+    const chat = await client(await start());
+    const [cena, ticket, deducido, regla] = seed([
+      // Typed, so declared, but its category was inferred (R-5 AC2).
+      { on: '2026-10-02', cents: 2300, category: 'restaurantes', basis: 'inferred' },
+      { on: '2026-10-31', cents: 450, merchant: 'Mercadona', mode: 'corroborated', lines: 2 },
+      {
+        on: '2026-10-15',
+        cents: 300,
+        merchant: 'Café Sol',
+        category: 'restaurantes',
+        mode: 'inferred',
+        basis: 'declared',
+        lines: 1,
+      },
+      { on: '2026-10-20', cents: 1200, category: 'supermercado', basis: 'policy' },
+      { on: '2026-09-30', cents: 999 },
+      { on: '2026-11-01', cents: 888 },
+      { on: '2026-10-10', cents: 1000, status: 'pending' },
+      { on: '2026-08-10', cents: 500, status: 'pending' },
+      { on: '2026-10-11', cents: 7000, status: 'refuted' },
+    ]);
+
+    expect(await chat.ask({ type: 'expenses', month: '2026-10' })).toEqual({
+      type: 'expenses',
+      inReplyTo: expect.any(String),
+      month: '2026-10',
+      expenses: [
+        {
+          id: cena,
+          date: '2026-10-02',
+          merchant: null,
+          category: 'restaurantes',
+          totalCents: 2300,
+          currency: 'EUR',
+          mode: 'declared',
+          categoryMode: 'inferred',
+          origin: 'text',
+          lines: 0,
+        },
+        {
+          id: deducido,
+          date: '2026-10-15',
+          merchant: 'Café Sol',
+          category: 'restaurantes',
+          totalCents: 300,
+          currency: 'EUR',
+          mode: 'inferred',
+          categoryMode: 'declared',
+          origin: 'receipt',
+          lines: 1,
+        },
+        {
+          id: regla,
+          date: '2026-10-20',
+          merchant: null,
+          category: 'supermercado',
+          totalCents: 1200,
+          currency: 'EUR',
+          mode: 'declared',
+          categoryMode: 'policy',
+          origin: 'text',
+          lines: 0,
+        },
+        {
+          id: ticket,
+          date: '2026-10-31',
+          merchant: 'Mercadona',
+          category: null,
+          totalCents: 450,
+          currency: 'EUR',
+          mode: 'corroborated',
+          categoryMode: null,
+          origin: 'receipt',
+          lines: 2,
+        },
+      ],
+      totals: [{ cents: 4250, currency: 'EUR' }],
+      // RA-1 AC3: every pending expense counts, whatever its month (as R-10 AC2 does).
+      pending: { count: 2, totals: [{ cents: 1500, currency: 'EUR' }] },
+    });
+  });
+
+  // DK-25 (B15): no conversion, so the month's total and the pending ones are per currency.
+  it('DK-25: gives each expense its currency and the totals per currency, never added', async () => {
+    const chat = await client(await start());
+    seed([
+      { on: '2026-10-02', cents: 4520 },
+      { on: '2026-10-03', cents: 1200, currency: 'USD' },
+      { on: '2026-10-04', cents: 1000, status: 'pending' },
+      { on: '2026-10-05', cents: 500, status: 'pending', currency: 'USD' },
+    ]);
+
+    const answer = await chat.ask({ type: 'expenses', month: '2026-10' });
+    expect(answer).toMatchObject({
+      expenses: [
+        { totalCents: 4520, currency: 'EUR' },
+        { totalCents: 1200, currency: 'USD' },
+      ],
+      totals: [
+        { cents: 4520, currency: 'EUR' },
+        { cents: 1200, currency: 'USD' },
+      ],
+      pending: {
+        count: 2,
+        totals: [
+          { cents: 1000, currency: 'EUR' },
+          { cents: 500, currency: 'USD' },
+        ],
+      },
+    });
+  });
+
+  it('without a month, answers the current month in TZ', async () => {
+    // 23:30 UTC on 30 November is already 1 December in Madrid.
+    const chat = await client(
+      await start(
+        { ANOMANDER_LOCAL_TOKEN: TOKEN, TZ: 'Europe/Madrid' },
+        { now: () => new Date('2026-11-30T23:30:00.000Z') },
+      ),
+    );
+    seed([
+      { on: '2026-11-30', cents: 100 },
+      { on: '2026-12-01', cents: 250 },
+    ]);
+
+    const answer = await chat.ask({ type: 'expenses' });
+    expect(answer).toMatchObject({
+      type: 'expenses',
+      month: '2026-12',
+      totals: [{ cents: 250, currency: 'EUR' }],
+    });
+  });
+
+  it('when the views cannot be read, answers S-22 and logs no expense', async () => {
+    const chat = await client(await start());
+    seed([{ on: '2026-11-02', cents: 2300, merchant: 'Casa Pepe' }]);
+    const db = new Database(join(scratch, 'anomander.db'));
+    db.exec('DROP VIEW gastos');
+    db.close();
+
+    expect(reply(await chat.ask({ type: 'expenses', month: '2026-11' })).text).toBe(
+      strings.processingFailed(),
+    );
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain('Casa Pepe');
+  });
+
+  it('rejects a month that is not YYYY-MM, or fields it does not know', async () => {
+    const chat = await client(await start());
+
+    expect((await chat.ask({ type: 'expenses', month: '2026-13' })).type).toBe('rejected');
+    expect((await chat.ask({ type: 'expenses', month: '2026-1' })).type).toBe('rejected');
+    expect((await chat.ask({ type: 'expenses', all: true })).type).toBe('rejected');
+  });
+});
+
+describe('the memories and the history in the window (DK-18)', () => {
+  const path = () => join(scratch, 'anomander.db');
+  /** Which of the database files hold `marker`: none once it was erased for real (R-23 AC7). */
+  const onDisk = (marker: string): string[] =>
+    [path(), `${path()}-wal`, `${path()}-shm`].filter(
+      (file) => existsSync(file) && readFileSync(file).includes(marker),
+    );
+  const remember = (text: string, quote: string, said: boolean): number => {
+    const db = openDatabase(path());
+    try {
+      const now = new Date().toISOString();
+      return saveMemory(db, {
+        text,
+        quote,
+        said,
+        confidence: 0.7,
+        message: quote,
+        source: 'desktop:1',
+        replaces: null,
+        receivedAt: now,
+        now,
+      });
+    } finally {
+      db.close();
+    }
+  };
+  const act = (task: string, endedAt: string, kind: 'screen' | 'computer' = 'screen'): void => {
+    const db = openDatabase(path());
+    try {
+      recordAction(db, {
+        kind,
+        door: 'app',
+        task,
+        outcome: kind === 'screen' ? 'answer' : 'done',
+        steps: kind === 'screen' ? null : 2,
+        calls: null,
+        endedAt,
+      });
+    } finally {
+      db.close();
+    }
+  };
+  const actionIds = () =>
+    query<{ id: number; task: string }>('SELECT id, task FROM action_history');
+  const logged = () =>
+    JSON.stringify([logger.info, logger.warn, logger.error].flatMap((log) => log.mock.calls));
+
+  it('memories: every current memory with its text and mode, in the order remembered', async () => {
+    const chat = await client(await start());
+    const said = remember('Se llama Eric', 'me llamo Eric', true);
+    const guessed = remember('Le gusta el café', 'otra vez café', false);
+    const gone = remember('Vive en Lisboa', 'vivo en Lisboa', true);
+    const db = openDatabase(path());
+    forgetMemories(db, [gone]);
+    db.close();
+
+    expect(await chat.ask({ type: 'memories' })).toEqual({
+      type: 'memories',
+      inReplyTo: expect.any(String),
+      memories: [
+        { id: said, text: 'Se llama Eric', mode: 'declared' },
+        { id: guessed, text: 'Le gusta el café', mode: 'inferred' },
+      ],
+    });
+  });
+
+  it('actions: the history, the latest first, with when, what, the door, the words and how it ended', async () => {
+    const chat = await client(await start());
+    act('qué pone aquí', '2026-11-23T09:00:00.000Z');
+    act('envía el correo', '2026-11-24T10:30:00.000Z', 'computer');
+    const [first, second] = actionIds();
+
+    expect(await chat.ask({ type: 'actions' })).toEqual({
+      type: 'actions',
+      inReplyTo: expect.any(String),
+      actions: [
+        {
+          id: second?.id,
+          what: 'computer',
+          door: 'app',
+          task: 'envía el correo',
+          outcome: 'done',
+          at: '2026-11-24T10:30:00.000Z',
+        },
+        {
+          id: first?.id,
+          what: 'screen',
+          door: 'app',
+          task: 'qué pone aquí',
+          outcome: 'answer',
+          at: '2026-11-23T09:00:00.000Z',
+        },
+      ],
+    });
+  });
+
+  /** Stores a principal's message and the reply it got, as one turn. */
+  const turn = (said: string, replied: string): void => {
+    const db = openDatabase(path());
+    try {
+      const at = new Date().toISOString();
+      recordMessages(db, [
+        { from: 'principal', door: 'app', text: said, buttons: [], channelRef: null, at },
+        { from: 'anomander', door: 'app', text: replied, buttons: [], channelRef: null, at },
+      ]);
+    } finally {
+      db.close();
+    }
+  };
+  const conversation = () =>
+    query<{ text: string }>('SELECT text FROM conversation ORDER BY id').map(({ text }) => text);
+
+  it('forget_memory erases that memory for real and only the turns that say it, and answers done', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena zorbchatline' });
+    const forgotten = remember('Su clave es zorbmemtext', 'mi clave zorbmemquote', true);
+    const kept = remember('Se llama Eric', 'me llamo Eric', true);
+    // Its quote in the principal's own words, and its text in a reply: each turn goes whole.
+    await chat.ask({ type: 'text', text: 'mi clave zorbmemquote, 23 € comida' });
+    turn('¿qué sabes de mí?', 'Sé que Su clave es zorbmemtext.');
+    expect(onDisk('zorbmemtext')).not.toEqual([]);
+
+    const id = 'forget-memory-1';
+    chat.sendRaw(JSON.stringify({ type: 'forget_memory', id, memoryId: forgotten }));
+    expect(await chat.answerTo(id)).toEqual({ type: 'done', inReplyTo: id });
+
+    // R-23 AC6, AC7: its text and quote are in no file; the assertion stays, expired.
+    for (const marker of ['zorbmemtext', 'zorbmemquote']) {
+      expect(onDisk(marker)).toEqual([]);
+    }
+    expect(query(`SELECT status FROM assertions WHERE id = ${forgotten}`)).toEqual([
+      { status: 'expired' },
+    ]);
+    expect(await chat.ask({ type: 'memories' })).toMatchObject({
+      memories: [{ id: kept, text: 'Se llama Eric', mode: 'declared' }],
+    });
+    // Decided 2026-11-24: "Solo los mensajes que lo contienen". The rest of the chat stays.
+    expect(conversation()).toEqual(['23 € cena zorbchatline', PHRASED]);
+    await chat.ask({ type: 'text', text: '23 € merienda' });
+    expect(interpreted.at(-1)?.recent).toEqual([
+      { principal: '23 € cena zorbchatline', reply: PHRASED },
+    ]);
+    // R-23 AC8: never logged.
+    expect(logged()).not.toContain('zorbmem');
+  });
+
+  it('B81: a text that replaces a memory in its old words is not stored, through the chat', async () => {
+    const chat = await client(await start());
+    const old = remember('Vive en Zorbtown', 'vivo en Zorbtown', true);
+    routed = JSON.stringify({
+      kind: 'conversation',
+      reply: 'Tomo nota de que vives en Lisboa.',
+      memories: [
+        {
+          text: 'Vive en Lisboa',
+          quote: 'ahora vivo en Lisboa',
+          said: true,
+          confidence: 1,
+          replaces: old,
+        },
+      ],
+    });
+
+    const answer = reply(
+      await chat.ask({ type: 'text', text: 'ya no vivo en Zorbtown, ahora vivo en Lisboa' }),
+    );
+
+    expect(answer.text).toBe('Tomo nota de que vives en Lisboa.');
+    expect(conversation()).toEqual([]);
+    expect(onDisk('Zorbtown')).toEqual([]);
+    routed = undefined;
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    expect(conversation()).toEqual(['23 € cena', PHRASED]);
+    // B83: the chat runs each turn in its scope, so a replacement never warns that it has none.
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('no turn scope');
+  });
+
+  it('forget_memory of a memory no longer current erases nothing and answers done', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+
+    expect((await chat.ask({ type: 'forget_memory', memoryId: 9999 })).type).toBe('done');
+    expect(query('SELECT id FROM conversation')).toHaveLength(2);
+  });
+
+  it('forget_action erases that action for real and only the turns that say its words, and answers done', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    act('lee el correo zorbactiongone', '2026-11-23T09:00:00.000Z');
+    act('qué pone aquí', '2026-11-24T10:30:00.000Z');
+    const [gone, stays] = actionIds();
+    // The principal's words, and a reply that holds the whole task: each turn goes whole.
+    turn('lee el correo zorbactiongone', 'Hecho.');
+    turn('¿qué hiciste ayer?', 'Ayer: lee el correo zorbactiongone.');
+    // A reply that holds only some of its words stays.
+    turn('¿y el correo?', 'No he leído ningún correo hoy.');
+    expect(onDisk('zorbactiongone')).not.toEqual([]);
+
+    const id = 'forget-action-1';
+    chat.sendRaw(JSON.stringify({ type: 'forget_action', id, actionId: gone?.id }));
+    expect(await chat.answerTo(id)).toEqual({ type: 'done', inReplyTo: id });
+
+    expect(actionIds()).toEqual([stays]);
+    expect(onDisk('zorbactiongone')).toEqual([]);
+    expect(conversation()).toEqual([
+      '23 € cena',
+      PHRASED,
+      '¿y el correo?',
+      'No he leído ningún correo hoy.',
+    ]);
+    expect(logged()).not.toContain('zorbactiongone');
+  });
+
+  it('the chat\'s confirmed "olvida" still erases the whole stored conversation, unlike the window', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    const first = remember('Se llama Eric', 'me llamo Eric', true);
+    const second = remember('Vive en Lisboa', 'vivo en Lisboa', true);
+    await chat.ask({ type: 'memories' });
+    await chat.ask({ type: 'forget_memory', memoryId: first });
+    expect(conversation()).toEqual(['23 € cena', PHRASED]);
+
+    routed = JSON.stringify({ kind: 'forget', ids: [second] });
+    const question = reply(await chat.ask({ type: 'text', text: 'olvida dónde vivo' }));
+    routed = undefined;
+    const [yes] = question.buttons as { data: string }[];
+    await chat.ask({ type: 'button', data: yes?.data, channelRef: question.channelRef });
+
+    expect(conversation()).toEqual(['[botón: Sí]', 'Hecho, lo he olvidado.']);
+  });
+
+  it('B47: forget_memory and forget_action wait for a Telegram turn in progress', async () => {
+    const chat = await client(await start());
+    const memory = remember('Se llama Eric', 'me llamo Eric', true);
+    act('qué pone aquí', '2026-11-24T10:30:00.000Z');
+    const [action] = actionIds();
+    let release = (): void => {};
+    interpreting = new Promise<void>((resolveHeld) => {
+      release = resolveHeld;
+    });
+    api.push(updates.text({ chatId: PRINCIPAL }, 'me llamo Eric, 23 € merienda'));
+    await vi.waitFor(() => expect(interpreted).toHaveLength(1));
+
+    chat.sendRaw(JSON.stringify({ type: 'forget_memory', id: 'fm', memoryId: memory }));
+    chat.sendRaw(JSON.stringify({ type: 'forget_action', id: 'fa', actionId: action?.id }));
+    // Answered outside the turn: nothing was erased while it runs.
+    expect(await chat.ask({ type: 'memories' })).toMatchObject({ memories: [{ id: memory }] });
+    expect(await chat.ask({ type: 'actions' })).toMatchObject({ actions: [{ id: action?.id }] });
+    release();
+    await api.waitForSent(1);
+
+    expect(await chat.answerTo('fm')).toEqual({ type: 'done', inReplyTo: 'fm' });
+    expect(await chat.answerTo('fa')).toEqual({ type: 'done', inReplyTo: 'fa' });
+    // The turn, which says the memory, was stored before the erase, so it went with it.
+    expect(query('SELECT id FROM conversation')).toEqual([]);
+    expect(actionIds()).toEqual([]);
+  });
+
+  it('when the store cannot be read or erased, answers S-22 and nothing is erased', async () => {
+    const chat = await client(await start());
+    const memory = remember('Se llama Eric', 'me llamo Eric', true);
+    act('qué pone aquí', '2026-11-24T10:30:00.000Z');
+    const [action] = actionIds();
+    const db = new Database(path());
+    db.exec('ALTER TABLE memory_texts RENAME TO memory_texts_moved');
+    db.exec('ALTER TABLE action_history RENAME TO action_history_moved');
+    db.close();
+
+    const failed = strings.processingFailed();
+    expect(reply(await chat.ask({ type: 'memories' })).text).toBe(failed);
+    expect(reply(await chat.ask({ type: 'actions' })).text).toBe(failed);
+    expect(reply(await chat.ask({ type: 'forget_memory', memoryId: memory })).text).toBe(failed);
+    expect(reply(await chat.ask({ type: 'forget_action', actionId: action?.id })).text).toBe(
+      failed,
+    );
+    expect(query('SELECT assertion_id FROM memory_texts_moved')).toHaveLength(1);
+    expect(query(`SELECT status FROM assertions WHERE id = ${memory}`)).toEqual([
+      { status: 'current' },
+    ]);
+    expect(query('SELECT id FROM action_history_moved')).toHaveLength(1);
+  });
+
+  it('while setup is incomplete, both lists are empty and a forget answers S-22', async () => {
+    const guide = startSetupGuide(
+      { ...config({ ANOMANDER_LOCAL_TOKEN: TOKEN }), localPort: 0 },
+      { gaps: [{ kind: 'model_unset' }], telegramApiRoot: api.apiRoot, logger },
+    );
+    anomander = guide;
+    await guide.started;
+    const chat = await client(guide);
+
+    expect(await chat.ask({ type: 'memories' })).toMatchObject({ memories: [] });
+    expect(await chat.ask({ type: 'actions' })).toMatchObject({ actions: [] });
+    expect((await chat.ask({ type: 'forget_memory', memoryId: 1 })).type).toBe('reply');
+    expect((await chat.ask({ type: 'forget_action', actionId: 1 })).type).toBe('reply');
+  });
+
+  it('rejects a forget without a whole positive id, or with fields it does not know', async () => {
+    const chat = await client(await start());
+    const memory = remember('Se llama Eric', 'me llamo Eric', true);
+
+    for (const request of [
+      { type: 'forget_memory' },
+      { type: 'forget_memory', memoryId: '1' },
+      { type: 'forget_memory', memoryId: 0 },
+      { type: 'forget_action', actionId: 1.5 },
+      { type: 'memories', all: true },
+      { type: 'actions', limit: 1 },
+    ] as const) {
+      expect((await chat.ask(request)).type).toBe('rejected');
+    }
+    expect(query(`SELECT status FROM assertions WHERE id = ${memory}`)).toEqual([
+      { status: 'current' },
+    ]);
+  });
+});
+
+describe('a text pasted in the app while a Telegram login waits (R-17 AC7, R-27 AC3)', () => {
+  it('goes to the login first: answered done, never stored, logged, a recent turn or sent to the model', async () => {
+    const pasted = 'http://127.0.0.1:1455/auth/callback?code=zorbpasted&state=s';
+    const token: Credential = { type: 'oauth', access: 'a', refresh: 'r', expires: 1 };
+    let received: string | undefined;
+    const models: ModelLogin = {
+      login: async (_providerId, _type, interaction) => {
+        interaction.notify({ type: 'auth_url', url: 'https://auth.openai.com/oauth/authorize' });
+        received = await interaction.prompt({
+          type: 'manual_code',
+          message: 'Paste the redirect URL',
+          ...(interaction.signal === undefined ? {} : { signal: interaction.signal }),
+        });
+        return token;
+      },
+      logout: async () => {},
+    };
+    const daemon = await start(undefined, {
+      login: {
+        models,
+        credentials: createFileCredentialStore(join(scratch, 'auth.json')),
+        getDeviceId: () => '00000000-0000-4000-8000-000000000000',
+        timeoutMs: 60_000,
+      },
+    });
+    const chat = await client(daemon);
+    api.push(updates.text({ chatId: PRINCIPAL }, '/login'));
+    const [choose] = await api.waitForSent(1);
+    api.push(updates.callbackQuery({ chatId: PRINCIPAL }, 'login:openai', choose?.messageId ?? 0));
+    await api.waitForSent(2);
+
+    const answer = await chat.ask({ type: 'text', text: pasted });
+
+    // B81 (DK-4 AC7): the daemon says the login took it, so the window masks it.
+    expect(answer).toEqual({ type: 'done', inReplyTo: expect.any(String), taken: 'login' });
+    await vi.waitFor(() => expect(received).toBe(pasted));
+    expect(interpreted).toEqual([]);
+    expect(query('SELECT id FROM conversation')).toEqual([]);
+    const path = join(scratch, 'anomander.db');
+    expect(
+      [path, `${path}-wal`, `${path}-shm`].some((file) => {
+        try {
+          return readFileSync(file).includes('zorbpasted');
+        } catch {
+          return false;
+        }
+      }),
+    ).toBe(false);
+    expect(
+      JSON.stringify([logger.info, logger.warn, logger.error].flatMap((log) => log.mock.calls)),
+    ).not.toContain('zorbpasted');
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    expect(interpreted.map(({ message, recent }) => ({ message, recent }))).toEqual([
+      { message: '23 € cena', recent: [] },
+    ]);
+  });
+
+  it('B49: goes to the login in the setup guide too, and the next text gets the guide', async () => {
+    const pasted = 'http://127.0.0.1:1455/auth/callback?code=zorbguided&state=s';
+    let received: string | undefined;
+    const models: ModelLogin = {
+      login: async (_providerId, _type, interaction) => {
+        interaction.notify({ type: 'auth_url', url: 'https://auth.openai.com/oauth/authorize' });
+        received = await interaction.prompt({
+          type: 'manual_code',
+          message: 'Paste the redirect URL',
+          ...(interaction.signal === undefined ? {} : { signal: interaction.signal }),
+        });
+        return { type: 'oauth', access: 'a', refresh: 'r', expires: 1 };
+      },
+      logout: async () => {},
+    };
+    const guide = startSetupGuide(
+      { ...config({ ANOMANDER_LOCAL_TOKEN: TOKEN }), localPort: 0 },
+      {
+        gaps: [{ kind: 'model_unset' }],
+        login: {
+          models,
+          credentials: createFileCredentialStore(join(scratch, 'auth.json')),
+          getDeviceId: () => '00000000-0000-4000-8000-000000000000',
+          timeoutMs: 60_000,
+        },
+        telegramApiRoot: api.apiRoot,
+        logger,
+      },
+    );
+    anomander = guide;
+    await guide.started;
+    const chat = await client(guide);
+    await api.waitForSent(1);
+    api.push(updates.text({ chatId: PRINCIPAL }, '/login'));
+    const [, choose] = await api.waitForSent(2);
+    api.push(updates.callbackQuery({ chatId: PRINCIPAL }, 'login:openai', choose?.messageId ?? 0));
+    await api.waitForSent(3);
+
+    const answer = await chat.ask({ type: 'text', text: pasted });
+
+    expect(answer).toEqual({ type: 'done', inReplyTo: expect.any(String), taken: 'login' });
+    await vi.waitFor(() => expect(received).toBe(pasted));
+    expect(
+      JSON.stringify([logger.info, logger.warn, logger.error].flatMap((log) => log.mock.calls)),
+    ).not.toContain('zorbguided');
+    expect(reply(await chat.ask({ type: 'text', text: '23 € cena' })).text).toBe(APP_GUIDE);
+  });
+
+  it('B81: tells every open window while a login waits for a pasted text, and when it stops', async () => {
+    const pasted = 'http://127.0.0.1:1455/auth/callback?code=zorbwaits&state=s';
+    const models: ModelLogin = {
+      login: async (_providerId, _type, interaction) => {
+        interaction.notify({ type: 'auth_url', url: 'https://auth.openai.com/oauth/authorize' });
+        await interaction.prompt({
+          type: 'manual_code',
+          message: 'Paste the redirect URL',
+          ...(interaction.signal === undefined ? {} : { signal: interaction.signal }),
+        });
+        return { type: 'oauth', access: 'a', refresh: 'r', expires: 1 };
+      },
+      logout: async () => {},
+    };
+    const daemon = await start(undefined, {
+      login: {
+        models,
+        credentials: createFileCredentialStore(join(scratch, 'auth.json')),
+        getDeviceId: () => '00000000-0000-4000-8000-000000000000',
+        timeoutMs: 60_000,
+      },
+    });
+    const first = await client(daemon);
+    expect(first.events).toEqual([]);
+    api.push(updates.text({ chatId: PRINCIPAL }, '/login'));
+    const [choose] = await api.waitForSent(1);
+    api.push(updates.callbackQuery({ chatId: PRINCIPAL }, 'login:openai', choose?.messageId ?? 0));
+    await api.waitForSent(2);
+
+    const waits = { type: 'login_waiting', inReplyTo: null, waiting: true };
+    await vi.waitFor(() => expect(first.events).toEqual([waits]));
+    // A window that opens while it waits is told at once.
+    const second = await client(daemon);
+    await vi.waitFor(() => expect(second.events).toEqual([waits]));
+
+    await first.ask({ type: 'text', text: pasted });
+
+    const stopped = { type: 'login_waiting', inReplyTo: null, waiting: false };
+    await vi.waitFor(() => expect(second.events).toEqual([waits, stopped]));
+    expect(first.events).toContainEqual(stopped);
+    expect(JSON.stringify([...first.events, ...second.events])).not.toContain('zorbwaits');
+  });
+
+  it('never starts a login from the app: /login there is not a login route (DK-4 AC7)', async () => {
+    const daemon = await start(undefined, {
+      login: {
+        models: { login: async () => Promise.reject(new Error('no')), logout: async () => {} },
+        credentials: createFileCredentialStore(join(scratch, 'auth.json')),
+        getDeviceId: () => '00000000-0000-4000-8000-000000000000',
+        timeoutMs: 60_000,
+      },
+    });
+    const chat = await client(daemon);
+
+    const answer = reply(await chat.ask({ type: 'text', text: '/login' }));
+
+    expect(JSON.stringify(answer.buttons)).not.toContain('login:');
+    expect(api.sent).toEqual([]);
   });
 });
 
@@ -519,7 +1470,7 @@ describe('without Telegram', () => {
     await guide.started;
     const chat = await client(guide);
 
-    expect(reply(await chat.ask({ type: 'text', text: 'hola' })).text).toContain('ANOMANDER_MODEL');
+    expect(reply(await chat.ask({ type: 'text', text: 'hola' })).text).toBe(APP_GUIDE);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('setup incomplete'));
     expect(logger.error).not.toHaveBeenCalled();
   });
@@ -609,9 +1560,9 @@ describe('a question about the screen', () => {
     await guide.started;
     const chat = await client(guide);
 
-    const sent = await api.waitForSent(1);
+    await api.waitForSent(1);
     expect(reply(await chat.ask({ type: 'screen', text: question, image: png() })).text).toBe(
-      sent[0]?.text,
+      APP_GUIDE,
     );
   });
 });
@@ -931,9 +1882,9 @@ describe('a task on the computer (DK-10)', () => {
     await guide.started;
     const chat = await client(guide);
 
-    const sent = await api.waitForSent(1);
+    await api.waitForSent(1);
     const answer = reply(await ask(chat));
-    expect(answer.text).toBe(sent[0]?.text);
+    expect(answer.text).toBe(APP_GUIDE);
     expect(answer).not.toHaveProperty('computer');
   });
 });
@@ -988,6 +1939,12 @@ describe('a request the chat routes by itself (DK-13)', () => {
     expect(answer.text).toBe('Mañana tienes dentista a las 10.');
     expect(answer).not.toHaveProperty('route');
     expect(api.sent).toEqual([]);
+    // B50: what the principal typed is stored once, with no `[conexiones]` line of its own.
+    expect(query('SELECT sender, text FROM conversation ORDER BY id')).toEqual([
+      { sender: 'principal', text: '¿qué tengo mañana?' },
+      { sender: 'anomander', text: 'Lo miro en tus conexiones.' },
+      { sender: 'anomander', text: 'Mañana tienes dentista a las 10.' },
+    ]);
   });
 
   it('AC1, AC2: Telegram offers only connections, and answers a task asked there', async () => {
@@ -1015,6 +1972,14 @@ describe('a request the chat routes by itself (DK-13)', () => {
       'Mañana tienes dentista a las 10.',
     ]);
     expect(interpreted.at(-1)?.routes).toEqual(['connect']);
+    // B50: what the principal typed is stored once, then each message the bot sent.
+    await vi.waitFor(() =>
+      expect(query('SELECT sender, door, text FROM conversation ORDER BY id')).toEqual([
+        { sender: 'principal', door: 'telegram', text: '¿qué tengo mañana?' },
+        { sender: 'anomander', door: 'telegram', text: 'Lo miro en tus conexiones.' },
+        { sender: 'anomander', door: 'telegram', text: 'Mañana tienes dentista a las 10.' },
+      ]),
+    );
   });
 
   it('AC1: a look or a task on the computer asked in Telegram says it is done in the app', async () => {
@@ -1027,6 +1992,23 @@ describe('a request the chat routes by itself (DK-13)', () => {
       'Eso solo puedo hacerlo desde la app de ANOMANDER en tu Mac.',
     );
     expect(plans).toEqual([]);
+  });
+
+  it('DK-20: on Windows the app offers only connections: a look or a task says it is not there yet', async () => {
+    const chat = await client(await start());
+    const real = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { ...real, value: 'win32' });
+    try {
+      routed = route('screen', '¿qué error me sale?');
+      const answer = reply(await chat.ask({ type: 'text', text: '¿qué error me sale?' }));
+
+      expect(answer.text).toBe('Eso todavía no puedo hacerlo en Windows.');
+      expect(answer).not.toHaveProperty('route');
+      expect(interpreted.at(-1)?.routes).toEqual(['connect']);
+    } finally {
+      if (real !== undefined) Object.defineProperty(process, 'platform', real);
+    }
+    expect(screens).toEqual([]);
   });
 });
 
@@ -1135,7 +2117,7 @@ describe('a search on the web (T17)', () => {
     tooled = [toolCall('fetch_content', { url })];
     const page = reply(await chat.ask({ type: 'connect', task: asked }));
     expect(page.text).toBe(
-      `Quiero usar «fetch_content» de «${WEB_SEARCH_CONNECTION.name}» con:\n{\n  "url": "${url}"\n}`,
+      `Quiero usar «fetch_content» de «${WEB_SEARCH_CONNECTION.name}» con: url «${url}»\n{\n  "url": "${url}"\n}`,
     );
     expect(page.buttons.map((button) => button.label)).toEqual(['Permitir', 'Detener']);
 
@@ -1157,9 +2139,12 @@ describe('a search on the web (T17)', () => {
 
     api.push(updates.text({ chatId: PRINCIPAL }, asked));
 
-    expect((await api.waitForSent(1)).at(-1)?.text).toBe(
+    const sent = (await api.waitForSent(1)).at(-1);
+    expect(sent?.text).toBe(
       'Para buscar en internet necesito la conexión de búsqueda web. Añádela en Conexiones, en la app de ANOMANDER, y vuelve a pedírmelo.',
     );
+    // DK-11 AC13: the press that adds it is the app's; the bot gets no button.
+    expect(sent?.payload.reply_markup).toBeUndefined();
     expect(interpreted.at(-1)?.routes).toEqual(['connect']);
     expect(tasked).toEqual([]);
   });
@@ -1174,6 +2159,8 @@ describe('a search on the web (T17)', () => {
       'Para buscar en internet necesito la conexión de búsqueda web. Añádela en Conexiones, en la app de ANOMANDER, y vuelve a pedírmelo.',
     );
     expect(answer).not.toHaveProperty('route');
+    // DK-11 AC13: the app offers to add it in one press.
+    expect(answer.offer).toBe('web_search');
     expect(interpreted.at(-1)?.connected).toEqual([]);
     expect(plans).toEqual([]);
     expect(tasked).toEqual([]);
@@ -1255,7 +2242,7 @@ describe('a task with connections (DK-11)', () => {
 
     expect(made).toEqual([]);
     expect(question.text).toBe(
-      'Quiero usar «create» de «notes» con:\n{\n  "title": "Hotel Sol"\n}',
+      'Quiero usar «create» de «notes» con: title «Hotel Sol»\n{\n  "title": "Hotel Sol"\n}',
     );
     expect(question.buttons.map((button) => button.label)).toEqual(['Permitir', 'Detener']);
     const [allow] = question.buttons;
@@ -1386,7 +2373,7 @@ describe('a task with connections (DK-11)', () => {
 
       expect(made).toEqual([]);
       expect(question?.text).toBe(
-        'Quiero usar «create» de «notes» con:\n{\n  "title": "Hotel Sol"\n}',
+        'Quiero usar «create» de «notes» con: title «Hotel Sol»\n{\n  "title": "Hotel Sol"\n}',
       );
       const [allow, refuse] = buttonsOf(question);
       expect([allow?.text, refuse?.text]).toEqual(['Permitir', 'Detener']);
@@ -1618,8 +2605,8 @@ describe('a task with connections (DK-11)', () => {
     await guide.started;
     const chat = await client(guide);
 
-    const sent = await api.waitForSent(1);
-    expect(reply(await chat.ask({ type: 'connect', task })).text).toBe(sent[0]?.text);
+    await api.waitForSent(1);
+    expect(reply(await chat.ask({ type: 'connect', task })).text).toBe(APP_GUIDE);
   });
 });
 
@@ -1929,6 +2916,41 @@ describe('who the principal is and what ANOMANDER did (DK-14)', () => {
     expect(interpreted.map(({ history: given }) => given)).toEqual([[entry], [entry]]);
   });
 
+  it('R-23 AC6, DK-16 AC5: "Sí" to a forget erases the whole stored conversation and the recent turns', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    rememberName();
+    const [memory] = query<{ id: number }>(
+      "SELECT id FROM assertions WHERE predicate = 'memory' AND status = 'current'",
+    );
+    routed = JSON.stringify({ kind: 'forget', ids: [memory?.id] });
+    const question = reply(await chat.ask({ type: 'text', text: 'olvida que me llamo Eric' }));
+    expect(question.text).toBe(`¿Olvido esto?\n· ${NAME.text}`);
+    routed = undefined;
+
+    const [yes] = question.buttons as { data: string }[];
+    const done = reply(
+      await chat.ask({ type: 'button', data: yes?.data, channelRef: question.channelRef }),
+    );
+
+    expect(done.text).toBe('Hecho, lo he olvidado.');
+    // B56: the window is told the stored conversation was erased, not left to read it in the text.
+    expect(done.erased).toBe('conversation');
+    // Only the press and S-30, which name no fact, are stored after the erase.
+    expect(query('SELECT text FROM conversation ORDER BY id')).toEqual([
+      { text: '[botón: Sí]' },
+      { text: 'Hecho, lo he olvidado.' },
+    ]);
+    const path = join(scratch, 'anomander.db');
+    for (const words of ['llamo Eric', '23 € cena']) {
+      expect([path, `${path}-wal`].some((file) => readFileSync(file).includes(words))).toBe(false);
+    }
+    await chat.ask({ type: 'text', text: '23 € comida' });
+    expect(interpreted.at(-1)?.recent).toEqual([
+      { principal: '[botón: Sí]', reply: 'Hecho, lo he olvidado.' },
+    ]);
+  });
+
   describe('AC4: the principal can erase it, after "Sí"', () => {
     const FORGET = JSON.stringify({ kind: 'forget_history' });
 
@@ -1952,7 +2974,14 @@ describe('who the principal is and what ANOMANDER did (DK-14)', () => {
       );
 
       expect(done.text).toBe('Hecho, he borrado mi historial.');
+      // B56: the window is told the stored conversation was erased.
+      expect(done.erased).toBe('conversation');
       expect(history()).toEqual([]);
+      // DK-16 S6: the stored conversation is erased too; only the press and its answer follow.
+      expect(query('SELECT sender, text FROM conversation ORDER BY id')).toEqual([
+        { sender: 'principal', text: '[botón: Sí]' },
+        { sender: 'anomander', text: 'Hecho, he borrado mi historial.' },
+      ]);
       routed = undefined;
       await chat.ask({ type: 'text', text: '23 € cena' });
       // Only the press itself: the turns of the tasks are gone.
@@ -1960,6 +2989,31 @@ describe('who the principal is and what ANOMANDER did (DK-14)', () => {
         { principal: '[botón: Sí]', reply: 'Hecho, he borrado mi historial.' },
       ]);
       expect(interpreted.at(-1)?.history).toEqual([]);
+    });
+
+    it('R4-001: when the erase fails, the question stays open and a second "Sí" erases', async () => {
+      const chat = await client(await start());
+      planned = async () => JSON.stringify({ kind: 'done', message: 'Hecho.' });
+      await chat.ask({ type: 'computer', task: 'abre Notas', image: png(), done: [] });
+      routed = FORGET;
+      const question = reply(await chat.ask({ type: 'text', text: 'borra tu historial' }));
+      const [yes] = question.buttons as { data: string }[];
+      const press = { type: 'button', data: yes?.data, channelRef: question.channelRef } as const;
+      const db = new Database(join(scratch, 'anomander.db'));
+      db.exec('ALTER TABLE conversation RENAME TO conversation_moved');
+
+      expect(reply(await chat.ask(press)).text).toBe(strings.processingFailed());
+      // B55: the actions go first, then the conversation, whose erase failed.
+      expect(history()).toEqual([]);
+
+      db.exec('ALTER TABLE conversation_moved RENAME TO conversation');
+      db.close();
+      expect(reply(await chat.ask(press)).text).toBe('Hecho, he borrado mi historial.');
+      expect(history()).toEqual([]);
+      expect(query('SELECT text FROM conversation ORDER BY id')).toEqual([
+        { text: '[botón: Sí]' },
+        { text: 'Hecho, he borrado mi historial.' },
+      ]);
     });
 
     it('"No" erases nothing, and with nothing kept there is nothing to ask', async () => {
@@ -1977,10 +3031,12 @@ describe('who the principal is and what ANOMANDER did (DK-14)', () => {
       const question = reply(await chat.ask({ type: 'text', text: 'borra tu historial' }));
       const [, no] = question.buttons as { data: string }[];
 
-      expect(
-        reply(await chat.ask({ type: 'button', data: no?.data, channelRef: question.channelRef }))
-          .text,
-      ).toBe('Vale, no borro nada.');
+      const kept = reply(
+        await chat.ask({ type: 'button', data: no?.data, channelRef: question.channelRef }),
+      );
+      expect(kept.text).toBe('Vale, no borro nada.');
+      // B56: nothing was erased, so the window is not told it was.
+      expect(kept).not.toHaveProperty('erased');
       expect(history()).toHaveLength(1);
     });
   });
@@ -2139,6 +3195,15 @@ describe('DK-13 route guards', () => {
       ['delete the mail from Juan', "don't delete the mail from Juan, just read it"],
       ['delete the mail from Juan', 'do not delete the mail from Juan'],
       ['send anything to Marta', 'never send anything to Marta'],
+      ['delete the mail from Juan', 'don’t delete the mail from Juan'],
+      ['delete the mail from Juan', 'dont delete the mail from Juan'],
+      ['send the email', 'cannot send the email yet'],
+      ['send the email', 'you cant send the email'],
+      ['send the email', 'it isnt time to send the email'],
+      ['send the email', 'send the email without the attachment'],
+      ['call Juan', 'neither call Juan nor Marta'],
+      ['send the email', 'you couldnt send the email'],
+      ['send the email', 'we havent agreed to send the email'],
     ] as const) {
       routed = route('computer', task);
       answers.push(reply(await chat.ask({ type: 'text', text })));
@@ -2411,5 +3476,234 @@ describe('hardening (T14)', () => {
     expect(logger.error.mock.calls.map(([message]) => message)).not.toContain(
       'could not send the reply to a queued receipt',
     );
+  });
+});
+
+describe('stopping a turn from the app (DK-19)', () => {
+  const says = (text: string): AssistantMessage['content'] => [{ type: 'text', text }];
+  const calls = (name: string): AssistantMessage['content'] => [
+    { type: 'toolCall', id: `call-${name}`, name, arguments: { query: 'Lisboa' } },
+  ];
+  const server = (name: string, made: string[] = []): Connection => ({
+    name,
+    tools: [{ name: 'web_search', description: 'search', inputSchema: { type: 'object' } }],
+    readOnly: new Set(['web_search']),
+    call: async (tool) => {
+      made.push(tool);
+      return { text: `result of ${tool}`, isError: false };
+    },
+  });
+
+  it('stops a text while it is interpreted: S-130, nothing written, and the reply is kept', async () => {
+    let release = () => {};
+    interpreting = new Promise((resolveHeld) => {
+      release = resolveHeld;
+    });
+    const chat = await client(await start());
+    const asked = chat.ask({ type: 'text', text: '23 € cena' });
+    await vi.waitFor(() => expect(interpreted).toHaveLength(1));
+
+    expect(await chat.ask({ type: 'cancel', target: 'm1' })).toEqual({
+      type: 'done',
+      inReplyTo: 'm2',
+    });
+    expect(reply(await asked).text).toBe(strings.turnCancelled());
+    release();
+    expect(query('SELECT id FROM expenses')).toEqual([]);
+    const stored = await chat.ask({ type: 'history' });
+    expect(stored.type === 'history' && stored.messages.at(-1)?.text).toBe(strings.turnCancelled());
+  });
+
+  it('a call refused after the stop does not count against the daily AI limit (R-12)', async () => {
+    const calls = () =>
+      query<{ calls: number }>('SELECT SUM(calls) AS calls FROM ai_usage')[0]?.calls ?? 0;
+    let release = () => {};
+    interpreting = new Promise((resolveHeld) => {
+      release = resolveHeld;
+    });
+    const chat = await client(await start());
+    const first = chat.ask({ type: 'text', text: '23 € cena' });
+    // Waits for the first turn: stopped before it starts, it never calls the processor.
+    const second = chat.ask({ type: 'text', text: '23 € cena' });
+    await vi.waitFor(() => expect(interpreted).toHaveLength(1));
+    await chat.ask({ type: 'cancel', target: 'm2' });
+    release();
+    await first;
+    expect(reply(await second).text).toBe(strings.turnCancelled());
+    const spent = calls();
+
+    await chat.ask({ type: 'text', text: '23 € cena' });
+
+    // The stopped turn spent nothing: one turn costs what the first one did.
+    expect(calls() - spent).toBe(spent);
+  });
+
+  it('stops a look at the screen while it is read, and keeps it as stopped', async () => {
+    let release = () => {};
+    seen = () =>
+      new Promise((resolveSeen) => {
+        release = () => resolveSeen(SEEN);
+      });
+    const chat = await client(await start());
+    const asked = chat.ask({ type: 'screen', text: '¿qué ves?', image: png() });
+    await vi.waitFor(() => expect(screens).toHaveLength(1));
+
+    await chat.ask({ type: 'cancel', target: 'm1' });
+
+    expect(reply(await asked).text).toBe(strings.turnCancelled());
+    release();
+    expect(query<{ outcome: string }>('SELECT outcome FROM action_history')).toEqual([
+      { outcome: 'cancelled' },
+    ]);
+  });
+
+  it('stops a task with connections before its next step', async () => {
+    const made: string[] = [];
+    connected = [server('notes', made)];
+    let release = () => {};
+    held = new Promise((resolveHeld) => {
+      release = resolveHeld;
+    });
+    tooled = [calls('notes__web_search'), says('Hecho.')];
+    const chat = await client(await start());
+    const asked = chat.ask({ type: 'connect', task: 'Busca el hotel de Lisboa' });
+    await vi.waitFor(() => expect(tasked).toHaveLength(1));
+
+    await chat.ask({ type: 'cancel', target: 'm1' });
+
+    expect(reply(await asked).text).toBe(strings.turnCancelled());
+    release();
+    expect(made).toEqual([]);
+  });
+
+  it('says what a task with connections is doing: searching the web, or using a connection', async () => {
+    connected = [server(WEB_SEARCH_CONNECTION.name), server('notes')];
+    tooled = [calls(`${WEB_SEARCH_CONNECTION.name}__web_search`), says('49,99 €.')];
+    const chat = await client(await start());
+    await chat.ask({ type: 'connect', task: 'Busca el mejor precio' });
+    tooled = [calls('notes__web_search'), says('Nada.')];
+    await chat.ask({ type: 'connect', task: 'Busca en mis notas' });
+
+    const progress = chat.events.filter((event) => (event.type as string) === 'progress');
+    expect(progress).toEqual([
+      { type: 'progress', of: 'm1', phase: 'web_search' },
+      { type: 'progress', of: 'm2', phase: 'connection' },
+    ]);
+  });
+});
+
+describe("today's AI calls in the window (DK-21)", () => {
+  it('answers ai_usage with the calls counted today in TZ and the limit, counting none', async () => {
+    const chat = await client(
+      await start(
+        { ANOMANDER_LOCAL_TOKEN: TOKEN, ANOMANDER_DAILY_AI_CALL_LIMIT: '50', TZ: 'Europe/Madrid' },
+        // 23:30 UTC on 30 November is already 1 December in Madrid.
+        { now: () => new Date('2026-11-30T23:30:00.000Z') },
+      ),
+    );
+    const db = new Database(join(scratch, 'anomander.db'));
+    db.prepare('INSERT INTO ai_usage (day, calls) VALUES (?, ?), (?, ?)').run(
+      '2026-11-30',
+      40,
+      '2026-12-01',
+      12,
+    );
+    db.close();
+
+    expect(await chat.ask({ type: 'ai_usage' })).toEqual({
+      type: 'ai_usage',
+      inReplyTo: expect.any(String),
+      calls: 12,
+      limit: 50,
+    });
+    expect(await chat.ask({ type: 'ai_usage' })).toMatchObject({ calls: 12 });
+    expect(query('SELECT day, calls FROM ai_usage ORDER BY day')).toEqual([
+      { day: '2026-11-30', calls: 40 },
+      { day: '2026-12-01', calls: 12 },
+    ]);
+  });
+
+  it('rejects fields it does not know', async () => {
+    const chat = await client(await start());
+
+    expect((await chat.ask({ type: 'ai_usage', limit: 10 })).type).toBe('rejected');
+  });
+
+  it('while setup is incomplete, answers S-22: there is no database to read', async () => {
+    const guide = startSetupGuide(
+      { ...config({ ANOMANDER_LOCAL_TOKEN: TOKEN }), localPort: 0 },
+      { gaps: [{ kind: 'model_unset' }], telegramApiRoot: api.apiRoot, logger },
+    );
+    anomander = guide;
+    await guide.started;
+    const chat = await client(guide);
+
+    expect(reply(await chat.ask({ type: 'ai_usage' })).text).toBe(strings.processingFailed());
+  });
+});
+
+// B81 (DK-4 AC7): the login signals in setup-guide mode, and never without a waiting login.
+describe('the login signals of the local channel (B81)', () => {
+  const loginDeps = (got: { value?: string }) => ({
+    login: {
+      models: {
+        login: async (_p: string, _t: 'oauth', interaction: Parameters<ModelLogin['login']>[2]) => {
+          interaction.notify({ type: 'auth_url', url: 'https://auth.openai.com/oauth/authorize' });
+          got.value = await interaction.prompt({
+            type: 'manual_code',
+            message: 'Paste',
+            ...(interaction.signal === undefined ? {} : { signal: interaction.signal }),
+          });
+          return { type: 'oauth', access: 'a', refresh: 'r', expires: 1 } as Credential;
+        },
+        logout: async () => {},
+      } satisfies ModelLogin,
+      credentials: createFileCredentialStore(join(scratch, 'auth.json')),
+      getDeviceId: () => '00000000-0000-4000-8000-000000000000',
+      timeoutMs: 60_000,
+    },
+  });
+
+  it('in setup-guide mode, a pasted text is done taken login, and the windows are told it waits', async () => {
+    const got: { value?: string } = {};
+    const guide = startSetupGuide(
+      { ...config({ ANOMANDER_LOCAL_TOKEN: TOKEN }), localPort: 0 },
+      { gaps: [{ kind: 'model_unset' }], telegramApiRoot: api.apiRoot, logger, ...loginDeps(got) },
+    );
+    anomander = guide;
+    await guide.started;
+    const chat = await client(guide);
+    api.push(updates.text({ chatId: PRINCIPAL }, '/login'));
+    const [choose] = await api.waitForSent(1);
+    api.push(updates.callbackQuery({ chatId: PRINCIPAL }, 'login:openai', choose?.messageId ?? 0));
+    await vi.waitFor(() =>
+      expect(chat.events).toContainEqual({ type: 'login_waiting', inReplyTo: null, waiting: true }),
+    );
+    const answer = await chat.ask({ type: 'text', text: 'secretcode123' });
+    expect(answer).toEqual({ type: 'done', inReplyTo: expect.any(String), taken: 'login' });
+    await vi.waitFor(() => expect(got.value).toBe('secretcode123'));
+    await vi.waitFor(() =>
+      expect(chat.events).toContainEqual({
+        type: 'login_waiting',
+        inReplyTo: null,
+        waiting: false,
+      }),
+    );
+    expect(JSON.stringify(chat.events)).not.toContain('secretcode123');
+  });
+
+  it('no login waiting: a plain text is a reply, never done taken, and no login_waiting is pushed', async () => {
+    const daemon = await start();
+    const chat = await client(daemon);
+    const answer = await chat.ask({ type: 'text', text: 'hola' });
+    expect(answer.type).toBe('reply');
+    expect(chat.events.filter((e: { type: string }) => e.type === 'login_waiting')).toEqual([]);
+  });
+
+  it('the done to clear_history carries no taken', async () => {
+    const daemon = await start();
+    const chat = await client(daemon);
+    const answer = await chat.ask({ type: 'clear_history' });
+    expect(answer).toEqual({ type: 'done', inReplyTo: expect.any(String) });
   });
 });

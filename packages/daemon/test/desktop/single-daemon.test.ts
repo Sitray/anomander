@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isBotInUse } from '@anomander/telegram';
@@ -53,13 +53,14 @@ afterEach(async () => {
 });
 
 describe('the daemon lock', () => {
-  it('DK-2 AC1: refuses a second holder and names the database', () => {
+  it('DK-2 AC1: refuses a second holder, saying why without the path (B84)', () => {
     const lock = acquireDaemonLock(dbPath());
     try {
       expect(() => acquireDaemonLock(dbPath())).toThrow(DaemonAlreadyRunningError);
       expect(() => acquireDaemonLock(dbPath())).toThrow(
-        `another ANOMANDER daemon is already running on ${dbPath()}`,
+        'another ANOMANDER daemon is already running on the same database',
       );
+      expect(() => acquireDaemonLock(dbPath())).not.toThrow(dbPath());
     } finally {
       lock.release();
     }
@@ -76,6 +77,20 @@ describe('the daemon lock', () => {
       }
     } finally {
       lock.release();
+    }
+  });
+
+  it('B80: an in-memory store takes no lock file: none lands in the current folder', () => {
+    // Each in-memory store belongs to its process alone, so there is no database to share.
+    const lockFile = join(process.cwd(), ':memory:.lock');
+    expect(existsSync(lockFile)).toBe(false);
+    const first = acquireDaemonLock(':memory:');
+    const second = acquireDaemonLock(':memory:');
+    try {
+      expect(existsSync(lockFile)).toBe(false);
+    } finally {
+      first.release();
+      second.release();
     }
   });
 });

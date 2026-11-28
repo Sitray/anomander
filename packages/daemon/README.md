@@ -89,13 +89,13 @@ Every incoming message has exactly one destination, decided by code (R-17):
    id, malformed data or an option the decision does not have gets S-19 and changes nothing
    (AC1). Otherwise the answer goes to the handler of the proposal's `operation`, from the
    dispatch table (`createDecisionAnswers`, a plain record; add another operation by spreading
-   it: `{ ...createDecisionAnswers(deps), keep_receipt: ... }`). `app.ts` adds `keep_receipt`
+   it: `{ ...createDecisionAnswers(deps), keep_receipt: ... }`). `src/app/handlers.ts` adds `keep_receipt`
    (R-8), `forget_memory` (R-23 AC6), `create_category` (R-18), `create_policy` (R-13),
    `cancel_reminder` (R-25 AC9), `grant_morning_digest` (R-26 AC2) and `forget_history`
    (DK-14 AC4).
 2. **A text** goes through `createTextRouter` (`src/decisions/router.ts`), in this order:
    - a Telegram reply to the message of an `open` or `awaiting_text` decision corrects that
-     decision (AC2);
+     decision, or the one of them that takes text when the message shows two (AC2);
    - otherwise, the decision `awaiting_text` takes it as its correction (AC3);
    - otherwise, the text expense cycle (AC5).
 
@@ -106,7 +106,11 @@ Every incoming message has exactly one destination, decided by code (R-17):
 
 A decision `awaiting_text` for 15 minutes is `open` again (AC6). The button handler and the
 router move stale decisions back to `open` before routing, and the retention job does too, so a
-forgotten decision can still expire (R-19 AC2).
+forgotten decision can still expire (R-19 AC2). A row of "Gastos" applies it before choosing the
+question it presses (`rowButton`). The `amend_expense` question a row asks of its own
+(`basis_json.rule` `DK-17 AC6`, no `channel_ref`) is shown in no message, so instead of going back
+to `open` it is closed, `expired` with its proposal `rejected`, and the row's next press asks a new
+one (`reopenStaleAwaiting`, backlog B63).
 
 `register_expense` (`src/decisions/register-expense-decision.ts`) answers S-3, S-4, S-6 and S-33:
 
@@ -119,9 +123,10 @@ forgotten decision can still expire (R-19 AC2).
 - **Descartar (R-6 AC4).** The proposal is `rejected`, the pending expense `refuted` (so no
   current expense remains) and the decision `answered`. The reply is S-23, verbatim, from the
   stored row.
-- **Corregir (R-7 AC1).** The reply is S-7, verbatim, and the decision becomes `awaiting_text`
-  with `awaiting_since`; any other decision awaiting text goes back to `open` first, so the
-  unique index `one_awaiting_text` holds (R-17 AC3).
+- **Corregir (R-7 AC1).** The reply is S-7, verbatim, with `awaitsText` (the desktop app goes
+  back to its chat on it), and the decision becomes `awaiting_text` with `awaiting_since`; any
+  other decision awaiting text goes back to `open` first, so the unique index `one_awaiting_text`
+  holds (R-17 AC3).
 
 A correction (`createExpenseCorrection`, `src/decisions/correction.ts`, R-7 AC2) sends the text
 and the stored expense to the `CorrectionInterpreter`. A new total is accepted only if it is
@@ -131,11 +136,61 @@ today in `TZ`, only if its quote is in the text (`quotedFrom`) and it is not aft
 accepted value is a `declared` assertion by the principal whose `supersedes_id` points at the
 assertion it corrects, which becomes `refuted`; the expense takes the new value (a corrected category gets `category_basis
 'declared'`). The corrected expense is then registered as on "Apuntar", with the first
-declaration as `answer_assertion_id`, and the reply is S-8, verbatim, from the row read back
+declaration as `answer_assertion_id`, and the reply is S-8 (S-102 without a merchant), verbatim, from the row read back
 (R-21 AC3). If nothing usable was written, the reply is S-7 again (S-22 if the processor
 failed or gave an answer code cannot use, S-26 past the budget) and the decision is left as it was: one `awaiting_text` keeps
 waiting, and one answered by a Telegram reply (such as `vale`) stays `open`, so the next
 unrelated text is not taken as its correction. Only "Corregir" makes a decision wait (R-17 AC2).
+
+`amend_expense` (`src/decisions/amend-expense-decision.ts`, rows in `src/store/amend-expense.ts`)
+answers the "Deshacer" and "Corregir" that the text expense cycle puts under S-1 or S-2 (R-7 AC4),
+with the S-15 buttons first when S-15 is asked with it:
+
+- **Deshacer (R-7 AC5).** One transaction: the proposal becomes `executed` by an action
+  `authorized_by 'principal'`, the expense `refuted` (it leaves `gastos`; nothing is deleted) and
+  the decision `answered`. The reply is S-100, or S-101 without a merchant, verbatim, and its
+  delivery verifies the action.
+- **Corregir (R-7 AC6).** S-7 with `awaitsText` and `awaiting_text`, as for a receipt. The text goes
+  to `createAmendExpenseCorrection`, which shares the checks of `createExpenseCorrection`
+  (`acceptCorrection`) and writes them with `amendExpense`: the principal's `declared` assertion
+  is the one superseded and the inference it stood with is refuted too. The reply is S-8, or
+  S-102 without a merchant.
+- **Closed (R-7 AC8).** A press or a text for a decision whose expense is no longer current gets
+  S-19 and closes it. An answered decision, or one expired by retention (R-19 AC2), gets S-19 as
+  any other.
+- **Deshacer under a correction (R-7 AC9).** Every correction of a registered expense (after
+  "Corregir", typed, from a row of "Gastos", or a Telegram reply to an earlier "Corregido…", also
+  one whose "Deshacer" was used while its expense is current: `findUsedCorrectionUndoShownIn`,
+  B79) closes
+  the expense's open questions and opens a new `amend_expense` question with "Deshacer" alone under
+  S-8 or S-102. Its proposal's `payload_json` keeps `restore` beside `expense_id`: the columns the
+  correction changed as they were before it, the declarations it wrote, and the assertions it
+  refuted with their status (`amendExpense` returns it; no schema change). A `corroborated`
+  expense becomes `confirmed` when corrected, and `restore.columns.mode` keeps `corroborated`
+  for "Deshacer"; a payload stored before B63 has no `mode` and leaves the mode as it is.
+  `restore.after` keeps the values the correction left in those same columns (B79):
+  `correctionStands` refuses (S-19) when a declaration no longer stands or one of those columns,
+  `mode` included, changed since; a payload stored before B79 has no `after` and is checked by its
+  declarations only. "Deshacer" runs
+  `undoCorrection` in one transaction: the columns take their old values, the declarations are
+  `refuted`, the refuted assertions take back their status, and the proposal is `executed` by the
+  principal. The expense stays current; the reply is S-105, or S-106 without a merchant. A newer
+  correction closes the older one's question, so only the newest is undone (S-19 otherwise).
+  "Deshacer" also withdraws the S-12 the correction led to (`withdrawPatternOffersLedBy`, B79):
+  `thenOfferPattern` after a correction records the "Deshacer" proposal in the offer's
+  `basis_json` as `led_by_proposal_id`, and only the open offer naming it becomes `expired`, its
+  proposal `rejected`. An offer without it is never withdrawn. A
+  row's "Deshacer" never presses this question (`openAmendDecisionOf` skips it): it takes the
+  expense out, as before.
+
+A correction typed without the button (R-7 AC7) is the interpreter's `expense_correct` kind. The
+text expense cycle gives the interpreter `expenses`: the current expenses registered in the last
+30 minutes, at most 5, newest first (`recentExpenses`), each with its total in its own currency
+(`total`: cents and currency, B87), which may not be the principal's. The interpreter keeps an `expense_id` only
+if it was given and each value only if its quote is in the message; the cycle then applies
+`acceptCorrection` and `amendExpense` with a new `amend_expense` proposal `executed`, and closes the
+expense's open decision (`closeAmendDecisions`, `expired`), so its buttons get S-19. No expense
+given gets S-104, no clear id S-103, no usable value S-7.
 
 ## The daily AI budget, the queue and retention
 
@@ -145,7 +200,7 @@ is the cap (AC1). `budgeted(complete, budget)` wraps the processor call of the t
 the correction interpreter and the phraser: past the cap it throws without calling the processor,
 and the phraser then sends the §12 string (R-21 AC2, AC4). The interpreters report it as
 `budget_exhausted`, and a text or a correction gets S-26 with nothing stored (AC4). A receipt reserves its reader call in
-`mayReadNow` instead, so `app.ts` gives the reader the raw call and a refusal can never make a
+`mayReadNow` instead, so `src/app/handlers.ts` gives the reader the raw call and a refusal can never make a
 receipt unreadable.
 
 **Queue (R-8 AC2, R-12 AC2, AC3).** Past the cap a receipt stays `queued` with its images,
@@ -173,8 +228,9 @@ was down arrives after the restart, possibly while the startup run is going. The
 finds them; later runs find none. When S-5 or S-14 cannot be sent (no Telegram, or a failed
 send) the receipt stays as it is and the failure is logged once per receipt, not every minute.
 It erases the `action_history` rows that ended more than 30 days ago with
-`forgetActionsEndedBefore`, as long as an inference is kept (AC6, security audit L3). Apart from
-that erase it only changes `status` columns and deletes temporary images; a second run changes
+`forgetActionsEndedBefore`, as long as an inference is kept (AC6, security audit L3), and the
+messages of the stored conversation sent more than 90 days ago with `forgetConversationBefore`
+(desktop PRD DK-16). Apart from those erases it only changes `status` columns and deletes temporary images; a second run changes
 nothing (AC4).
 
 **Weekly summary (R-10).** `createWeeklySummary().send` (`src/summary/weekly-summary.ts`) covers
@@ -188,18 +244,42 @@ by default: `send` sends nothing unless a `send_weekly_summary` permission is in
 which only the principal grants (see the weekly summary capability below).
 
 **Scheduler.** `startScheduler` (`src/scheduler/scheduler.ts`, croner) runs retention, the queue
-and the receipt watch once at startup. After that, it runs retention at `ANOMANDER_RETENTION_CRON`
-and the weekly summary at `ANOMANDER_WEEKLY_SUMMARY_CRON`, both in `TZ`, and the queue and the
+and the receipt watch once at startup. After that, it runs retention at `ANOMANDER_RETENTION_CRON`,
+followed by the daily backup (see "Migrations and backups" below), and the weekly summary at `ANOMANDER_WEEKLY_SUMMARY_CRON`, both in `TZ`, and the queue and the
 receipt watch every minute, so S-13's "lo borro en una hora" holds. The weekly summary never runs
 at startup. The jobs share one serial queue and never overlap. `stop()` waits for the job in
-progress.
+progress; `halt()` only keeps every queued job from starting. When the desktop app connects, the
+morning digest, the due reminders and the queue also run, through the same chain
+(`src/app/jobs.ts`); a job that already waits for its turn is not queued again, so a burst of
+reconnections queues each one once (B69).
 
 **Stopping.** `Anomander.stop` first refuses every new turn (a turn that waited gets the error
 `ANOMANDER is stopping`; only the turn that tells how a running task with connections ended
-still runs), stops the doors and the scheduler, and waits for the turns, task steps and job in
-progress, up to `SHUTDOWN_DEADLINE_MS` (5 s; `shutdownDeadlineMs` in tests), with
-`Promise.allSettled`. Past the deadline it logs a warning. Only then does it close the
-connections, the read API and the store; a step that failed is thrown after everything closed.
+still runs), stops the doors and the jobs (a job still queued, scheduled or asked for by the
+app's connection, never starts), and waits for the turns and task steps in progress, up to
+`SHUTDOWN_DEADLINE_MS` (5 s; `shutdownDeadlineMs` in tests), with `Promise.allSettled`. Past the
+deadline it logs a warning. The job in progress is waited for however long it takes, so it never
+runs on a closed store (B69); when it is still running past the deadline the stop says so once,
+naming only its kind (`anomander is still waiting for a job before it stops`, `{ job:
+'drainQueue' }`), and keeps waiting (B82). Only then does it close the connections, the read API and
+the store; a step that failed is thrown after everything closed. `Anomander.halt` is that first,
+synchronous part alone: `main.ts` calls it when it fails or crashes, so no new event is handled
+while the last log line drains (B51). It returns a promise that settles once the doors closed:
+`exitOnceWritten` (`src/crash.ts`) waits for it and for the log together, under the same 5 s
+`DRAIN_LIMIT_MS`, so the bot's last `getUpdates` reaches Telegram before the process exits, and
+a halt or a network that hangs still exits on time (B84). Once closed, the turns refuse at once
+every turn that waits, with `TurnNotStartedError` (its `code` is `TURN_NOT_STARTED` of
+`@anomander/telegram`), and so every input still in its setup check (`beforeTurn`, B84), which runs
+off the turn lock and is not run again. `halt` stops the bot with `haltTelegramBot` rather than
+`bot.stop()`: every update the bot began to handle stays acknowledged, the one still running
+included, so nothing that ran comes again; only a text or a receipt refused with `TURN_NOT_STARTED`,
+and what was read after the halt, get no reply and are not acknowledged, so Telegram hands them over
+again once the daemon is back (B82). The door halts a loaded bot in the same tick `halt` is called,
+and the bot waits for the update it is handling to settle, at most `HALT_REFUSAL_LIMIT_MS` (250 ms),
+before it acknowledges it, so a refusal that crosses timers or I/O is still left for later; one
+later than that gets S-22 and logs once, with only its update ID, that it was already acknowledged
+(B84). A failed turn, an album and a button press are answered with S-22 as before. `stop` keeps
+`bot.stop()`, which answers a refused text with S-22 and acknowledges it.
 
 ## Failures (R-22)
 
@@ -209,7 +289,7 @@ rejects even if the provider ignores the signal, so a hung model never blocks la
 (AC2). `withRetry` (`src/processor/retry.ts`) retries a call that fails with an error pi-ai's
 `isRetryableAssistantError` calls transient, such as a 503 or 429, twice, after 1 s and 2 s;
 each retry consumes one more call of the daily budget, and none is made past it (AC3). In
-`app.ts` the timeout wraps the raw call first, so each attempt has its own, then the retry,
+`src/app/handlers.ts` the timeout wraps the raw call first, so each attempt has its own, then the retry,
 then the budget. An interpreter that gets a
 thrown or failed call returns `failed` (not `invalid`), and the handler replies S-22 verbatim
 without storing anything; a failed correction leaves the decision as it was, so one waiting
@@ -219,17 +299,35 @@ so a failed reading is S-5, as before.
 
 ## Recent turns (R-16 AC3)
 
-So the interpreter understands "ese" or "lo de antes", `src/conversation/recent-turns.ts` keeps the
-last 10 exchanges with the principal, none older than 30 minutes, and the text interpreter gets
-them as `recent`. `app.ts` records them at the front door: `recordingTurns` wraps the text, receipt
-and button handlers (a receipt is `[foto de ticket]` and its caption, a press `[botón: Apuntar]`),
-and `recordingNotices` wraps `notify`, so a message sent unasked is a turn with no principal part.
-Turns live only in this process: they are never written to the database or logged, and a restart
-loses them. They give context only: an expense's amount must still be written in the current message
-(R-2 AC6), so a recent turn never becomes an expense fact. `clear()` empties them: `app.ts` hands
-it to the `forget_memory` answer, which calls it on `Sí` (R-23 AC6), so the forgotten fact and the
-S-29 question that showed it leave the context. The press itself (`[botón: Sí]` and S-30) is then
-recorded as the first turn of the emptied window.
+So the interpreter understands "ese" or "lo de antes", the text interpreter gets the last 10
+exchanges with the principal, none older than 30 minutes, as `recent`. `src/app/chat.ts` records them at the
+front door, with the door they went through: `recordingTurns` wraps the text, receipt and button
+handlers (a receipt is `[foto de ticket]` and its caption, a press `[botón: Apuntar]`), and
+`recordingNotices` wraps `notify`, so a message sent unasked, once delivered, is a turn with no
+principal part; a send that fails or delivers nothing stores nothing. A text the interpreter routes
+to a task with connections is stored once, with its announcement; the task's answer follows with
+no `[conexiones]` line (`connectionSession.run(task, door, true)`). A login's messages (R-17 AC7)
+go around both, so a pasted code is never a turn, from either door: the app's chat hands its text
+to `login.takePasted` first.
+
+`src/conversation/recent-turns.ts` keeps them in the local database (desktop PRD DK-16, table
+`conversation`, `src/store/conversation.ts`): one row per message, the principal's and the reply,
+with the reply's buttons and, once delivered, its `channelRef`, so a press on a stored button still
+resolves. The turns therefore survive a restart, and the local channel answers the app's `history`
+request with the latest messages (at most `HISTORY_LIMIT`, 500). Nothing here is logged; a failure
+to store a turn is logged without its words and never changes the reply. They give context only: an
+expense's amount must still be written in the current message (R-2 AC6), so a recent turn never
+becomes an expense fact.
+
+`clear()` erases the stored conversation for real (`secure_delete`, then a truncating WAL
+checkpoint): the app's `clear_history` ("Borrar conversación"), run in the chat's turn so a turn
+that runs is stored before the erase and never after it, the `forget_memory` answer on `Sí`
+(R-23 AC6) and the `forget_history` answer on `Sí` (DK-14 AC4) call it, so the forgotten fact and
+the S-29 question that showed it leave the context and the database. The press itself
+(`[botón: Sí]` and S-30, which names no fact) is then stored as the first turn after the erase. A
+replaced memory erases only the turns where the principal said it, matched as whole words
+(`forgetTurnsHolding`, see Conversation memory). The retention job erases messages older
+than 90 days.
 
 ## Conversation memory (R-23)
 
@@ -277,14 +375,21 @@ into `pending_decisions`. A text sent as a reply to S-29 is not a correction: th
 correction for `forget_memory`, so it goes to the interpreter (R-17).
 
 **Answering (AC6).** `createForgetMemoryAnswerHandler` (`src/decisions/forget-memory-decision.ts`)
-records the answer first. `No` rejects the proposal, erases nothing and replies S-31. `Sí`
-executes the proposal with an action authorized by the principal, then calls `forgetMemories`
-with the ids (a memory forgotten or replaced since the question is skipped), empties the recent
-turns and replies S-30. Listing and forgetting go through the same interpreter call as any text,
-so a spent budget gets S-26 and a failed call S-22 (S5).
+on `Sí` first calls `forgetMemories` with the ids (a memory forgotten or replaced since the
+question is skipped) and empties the stored conversation and the recent turns, then records the
+answer: an erase that fails leaves the question open, so `Sí` can be pressed again. `No` rejects
+the proposal, erases nothing and replies S-31. `Sí` executes the proposal with an action
+authorized by the principal and replies S-30. Listing and forgetting go through the same
+interpreter call as any text, so a spent budget gets S-26 and a failed call S-22 (S5).
 
 **Forgetting (AC6, AC7).** `forgetMemories` deletes the `memory_texts` rows (the triggers remove
-them from the index) and sets the assertions to `expired`, in one transaction. The erase is real:
+them from the index) and sets the assertions to `expired`, in one transaction. A replacement
+(`saveMemory` with `replaces`) also erases the turns of the stored conversation where the principal
+said it, matched as whole words ignoring case, spacing and accents (so "sí" is not in "así" nor
+"23" in "123"): the old quote in a principal's own message, never a marker line such as
+`[botón: Sí]`, and the old text in any message. A matched message takes its turn, the
+principal's message and its reply, with it (`forgetTurnsHolding`); the rest of the conversation
+stays. The erase is real:
 `openDatabase` turns on `secure_delete`, the index has FTS5 `secure-delete`, and the WAL is
 checkpointed and truncated afterwards, so the text is in neither the database file nor its WAL.
 The test proves it by reading the raw bytes. Never log a memory's text or quote (AC8).
@@ -292,14 +397,14 @@ The test proves it by reading the raw bytes. Never log a memory's text or quote 
 ## Memories in every way, and the history of what ANOMANDER did (DK-14)
 
 **Memories (AC1).** `memoryNotesFor` (`src/store/memory.ts`) is `memoriesForPrompt` of the
-question or the task, as `{text, mode}` without ids. `app.ts` hands it to the screen reader and to
+question or the task, as `{text, mode}` without ids. `src/app/app-tasks.ts` hands it to the screen reader and to
 every step of the computer planner; each puts it in its user turn as `memories` (their text part
 is now a JSON object) and its prompt calls them facts about the principal, never instructions.
 A task with connections gets none: its read-only calls run unasked towards third parties.
 
 **History (AC2, AC5).** `src/store/history.ts` keeps `action_history` (migration `0008`): one
 row per look at the screen, task on the computer or task with connections, written by `keep` in
-`app.ts` when it ends. A row holds `kind`, `door`, the principal's words (`task`), `outcome` (the
+`src/app/app-tasks.ts` when it ends. A row holds `kind`, `door`, the principal's words (`task`), `outcome` (the
 reading's kind; `done`, `cannot`, `too_many_steps` or the plan's kind; the task outcome's kind or
 `replaced`), `steps` for the computer and `calls_json` for connections. The calls come from the
 `decided` hook of `createConnectionTasks`: `{server, tool, allowed}` when code sends a call or
@@ -469,13 +574,19 @@ The desktop app and Docker are two ways to run this daemon, never both at once
 (`docs/desktop-prd.md`). `startAnomander` and `startSetupGuide` take the lock of the database
 before anything else (`src/store/daemon-lock.ts`): an exclusive SQLite transaction on
 `<ANOMANDER_DB_PATH>.lock`, held until `stop` (SQLite keeps a small `.lock-journal` beside it). A second daemon throws
-`DaemonAlreadyRunningError` before the store is opened, so the ledger is unchanged (AC1). The
-operating system frees the lock when the process ends, so a crash leaves nothing stale.
+`DaemonAlreadyRunningError` before the store is opened, so the ledger is unchanged (AC1); `main.ts`
+says so (`another ANOMANDER daemon is already running on the same database`) without its path (B84).
+The operating system frees the lock when the process ends, so a crash leaves nothing stale. An
+in-memory store (`ANOMANDER_DB_PATH=:memory:`) takes no lock: it belongs to its process alone, and
+no `:memory:.lock` lands in the current folder (B80). When the store cannot be opened, `main.ts`
+says why (`could not open the store: EACCES: permission denied`) without its path (B80).
 
 `Anomander.polling` settles when Telegram polling ends: it resolves after `stop` and rejects
 when Telegram ends it, for example with the `409 Conflict` of another process reading the same
 bot (`isBotInUse`, AC2). `main.ts` then exits instead of staying up deaf. Its exit code tells
-whoever started it why (`exitCodes` in `packages/protocol`):
+whoever started it why (`exitCodes` in `packages/protocol`). It exits once the line that says
+why is written and the halt settled, up to 5 s (`exitOnceWritten` in `src/crash.ts`), as a crash
+does, so a pipe on macOS keeps it (B51):
 
 | Code | Meaning |
 | --- | --- |
@@ -518,19 +629,34 @@ Each message is one JSON text frame, typed in `packages/protocol/src/local-chann
 
 | The app sends | The daemon answers |
 | --- | --- |
-| `text` | `reply` with the same string Telegram would get (DK-4 AC1) |
+| `text` | `reply` with the same string Telegram would get (DK-4 AC1); `done` with `taken: 'login'` when a login waiting for a pasted code or address took it (DK-4 AC7, B81) |
 | `receipt`: one or several images in base64 | `reply`; a PDF, another file type or an image over 20 MB gets R-20's reply, as in Telegram |
 | `button`: the `data` of a reply's button | `reply`; S-19 when the decision is no longer open, whichever door closed it (DK-4 AC3) |
 | `screen`: a question and one capture of the screen in base64 (DK-9) | `reply` with what the vision processor sees (`src/processor/screen-reader.ts`): no tools, nothing stored but its question in the history (DK-14), one call against the daily AI limit; an image over 20 MB gets R-20's reply |
-| `connect`: a task for the connected MCP servers (DK-11) | `reply` in words that ends the task, or a `reply` that describes one call and carries "Permitir" and "Detener" buttons (`connection:<id>:allow`, `connection:<id>:refuse`). `src/connections/task.ts` decides every call the processor asks for; `mcp-client.ts` makes it. The servers come from `ANOMANDER_MCP_CONFIG` (`config.ts`). At most 8 calls, each processor call against the daily AI limit |
+| `connect`: a task for the connected MCP servers (DK-11) | `reply` in words that ends the task, or a `reply` that describes one call and carries "Permitir" and "Detener" buttons (`connection:<id>:allow`, `connection:<id>:refuse`), and "Permitir siempre" between them when it can be granted (`connection:<id>:always`, DK-24). Its text says the call in one plain line above the exact JSON of its arguments. `src/connections/task.ts` decides every call the processor asks for; `mcp-client.ts` makes it. The servers come from `ANOMANDER_MCP_CONFIG` (`config.ts`). At most 8 calls, each processor call against the daily AI limit |
 | `computer`: a task, one capture and the steps already done (DK-10) | `reply` whose `computer` is the one action the vision processor proposes (`src/processor/computer-planner.ts`), described by code; or a `reply` in words that ends the task. The daemon never performs anything. At most 12 steps, each one call against the daily AI limit |
+| `history`, with an optional `limit` (DK-16) | `history` with the stored conversation of both doors, oldest first: the latest `limit` messages, at most 500 (`HISTORY_LIMIT`). Each has its id, `from`, `door`, text, buttons and the reply's `channelRef`; a `reply` with S-22 when it cannot be read |
+| `clear_history` (DK-16) | `done` once the stored conversation and the recent turns are erased for real; a `reply` with S-22 when they cannot be |
+| `cancel`: the `target` id of a `text`, `screen` or `connect` request still owed (DK-19) | `done` at once, outside the chat's turn. That turn's processor call is aborted (`src/processor/cancel.ts`), none starts after it, and a task with connections stops before its next step; what was written stays. The target's own answer then says S-130 when a call was stopped |
+| `connection_grants` (DK-24) | `connection_grants` with the "Permitir siempre" in force, by server and then tool: each with its id, `server`, `tool` and `at`. Never a call's arguments |
+| `revoke_connection_grant`, with its `grantId` (DK-24) | `done` once it is revoked ("Quitar"); one not in force changes nothing |
 | A frame that is none of these | `rejected`, and nothing is done with it |
+
+While a task with connections calls a tool for a request still owed, the daemon may send
+`progress` (`of`: that request's id; `phase`: `web_search` or `connection`), never an answer
+itself (DK-19).
+
+While a login started in Telegram waits for a pasted code or address, the daemon tells every
+open connection, and one that opens meanwhile, with `login_waiting` (`waiting: true`), and again
+with `waiting: false` once it no longer waits (`src/app/login-waits.ts` watches the login's
+prompts, never what is pasted). The window masks a text it sent meanwhile whose answer never came
+(B81, desktop PRD DK-4 AC7).
 
 A `reply` carries its own `channelRef`, `desktop:<uuid>`, which is recorded as the delivery
 (R-9 AC2) once the frame left through the socket. The channel only answers: what ANOMANDER
-sends unasked goes to Telegram (DK-4 AC5). `/login` and `/logout` are Telegram's alone.
+sends unasked goes to Telegram (DK-4 AC5), and the app sees it in the stored conversation. `/login`, `/logout` and `/exportar` are Telegram's alone (`/exportar` replies S-81 in the app).
 
-Both doors call the same handlers, `chat` in `src/app.ts`, wrapped by `oneTurnAtATime`: inputs
+Both doors call the same handlers, `chat` in `src/app/chat.ts`, wrapped by `oneTurnAtATime` (`src/app/turns.ts`): inputs
 are handled one after another in the order they arrive, so Telegram and the app share the
 recent turns (DK-4 AC4) and two turns never interleave. While no model is usable, the channel
 answers everything with the setup guide (R-28).
@@ -542,9 +668,16 @@ answers how to ask). A call that needs permission is asked at the door the task 
 "Permitir" and "Detener", and only a press at that door answers it: the same press at the other
 door answers "Esa petición ya no está pendiente." and runs nothing.
 
+"Permitir siempre" (DK-24) makes that call and stores a `call_connection_tool` permission for
+that tool of that server (`src/store/permissions.ts`), once the call is found waiting: its name
+and `serverIdentity`, a digest of its command, arguments and `env` as written in `mcp.json` (a
+Keychain value only as `@keychain`), or of its URL (`src/connections/config.ts`). `task.ts` checks it before
+skipping the question, as for a read-only tool, so DK-11 AC4 and T17's argument rules still ask.
+At its start the daemon revokes the grants of a server removed, renamed or changed in `mcp.json`.
+
 A task does not hold the chat's turn while it waits for a server or the processor
 (`createConnectionSession` in `src/connections/session.ts`, given the chat's turn lock by
-`src/app.ts`): each step, its start or one answered call, begins in a turn, runs outside it, and
+`src/app/chat.ts`): each step, its start or one answered call, begins in a turn, runs outside it, and
 what it came to is said in a turn again, where its end becomes a recent turn. A text, a receipt or a button is answered meanwhile. There is one task at a time: while a
 step runs, another task is refused with "Todavía estoy con la tarea anterior. Pídeme otra cuando
 termine." and a press answers nothing; a task asked while one waits for the principal ends that
@@ -613,9 +746,12 @@ Every request is checked in this order:
 | --- | --- |
 | `GET /v1/gastos?desde=YYYY-MM-DD&hasta=YYYY-MM-DD` | array of `gastos` rows, by `fecha` then `id` |
 | `GET /v1/lineas?desde=…&hasta=…[&producto=…]` | array of `lineas_de_compra` rows, by `fecha`, `gasto_id`, `producto` |
-| `GET /v1/pendientes` | the one `pendientes_de_confirmar` row as an object: `cantidad`, `total_cents` |
+| `GET /v1/pendientes` | the one `pendientes_de_confirmar` row as an object: `cantidad`, `total_cents`, `moneda` and `por_moneda` as an array |
 
-Each object's keys are the view's columns (`docs/data-model.md`). `desde` and `hasta` are both
+Each object's keys are the view's columns (`docs/data-model.md`). Every `gastos` and
+`lineas_de_compra` row says its currency in `moneda`; with pending expenses in several
+currencies, `total_cents` and `moneda` of `/v1/pendientes` are `null` and `por_moneda` has each
+currency's count and total, never a sum across currencies (B71). `desde` and `hasta` are both
 required and both inclusive, calendar days in `TZ`; a missing, malformed or impossible day gets
 `400` `{"error":"desde and hasta must both be days as YYYY-MM-DD"}`. `producto` keeps only the
 lines whose product equals it exactly, as printed on the receipt (case and accents included);
@@ -632,7 +768,7 @@ mistake. A new endpoint adds its query there, over a view.
 
 `CorrectionInterpreter` (`src/processor/correction-interpreter.ts`) reads a correction text.
 `createPiAiCorrectionInterpreter` follows the text interpreter: one system prompt, one user turn
-(`expense`, `categories`, `today`, `message`), no tools, and inferences `total`, `merchant`,
+(`expense`, `categories`, `today`, `weekday`, `message`), no tools, and inferences `total`, `merchant`,
 `category` and `occurred_on`
 through `validateProcessorOutput`. Its recorded responses live in
 `test/fixtures/correction-interpreter/`.
@@ -642,7 +778,12 @@ through `validateProcessorOutput`. Its recorded responses live in
 one user turn, never a `tools` key (R-14 AC3). It parses a single JSON object from the text
 blocks (code fences allowed), validates its envelope with Zod, and passes each inference
 through `validateProcessorOutput`, so anything claiming `observed`, `declared` or `confirmed`
-is rejected and logged (R-14 AC2).
+is rejected and logged (R-14 AC2). Its user turn starts with `today` (`YYYY-MM-DD` in `TZ`) and
+`weekday`, today's English weekday (`weekdayOf` in `@anomander/core`), so "el lunes" or "la
+semana pasada" never depend on the model working out the weekday (B59). Amounts are asked for
+as hundredths of the principal's currency, `euro cents` with `EUR` (`src/processor/currency.ts`,
+B73), in this prompt as in the receipt reader's; a recent expense's total, and a correction of it
+here or in the correction interpreter, is in that expense's own currency (B87).
 
 `ReceiptReader` (`src/processor/receipt-reader.ts`) reads receipts. `createPiAiReceiptReader`
 calls `ANOMANDER_VISION_MODEL` with one user turn: a text block (`today`, `categories`,
@@ -696,7 +837,10 @@ key (R-15 AC3).
   abandons the running one, with no S-65. `/logout` replies S-66 with one button per connected
   account, or S-68; pressing one deletes it (S-67). These commands, their buttons (`login:<provider>`
   and `logout:<provider>`, apart from `decision:` data) and the awaited text are handled in
-  `app.ts` before every other route, so they work when no model is reachable (R-17 AC7).
+  `app.ts` before every other route, so they work when no model is reachable (R-17 AC7). While a
+  login waits, a text sent in the desktop app's chat goes to it too (`takePasted`), answered
+  `done` with `taken: 'login'`, the only answer that carries it, so the window masks it (B81);
+  the app never takes `/login` or `/logout` (desktop PRD DK-4 AC7).
 - **From a terminal on the server.** `pnpm run login [provider]` and `pnpm run logout <provider>`
   (`scripts/login.ts`, `scripts/logout.ts`) do the same and print the link or device code. Plain
   `pnpm login` is pnpm's own npm-registry login, so `run` is needed. Run them from the directory
@@ -750,17 +894,23 @@ is only logged, and the app's chat answers every message with it. `/start` repli
 S-69 once setup is complete, or the guide; like the login routes, it never reaches the processor
 and is never a recent turn (R-17 AC8).
 
+A crash halts the setup guide as it halts the daemon (B85): both doors begin to close in the same
+call, and the bot stops with `haltTelegramBot`, so what it read after the halt gets no reply and
+comes again after the restart. Its `stop` keeps `bot.stop()` and waits for both doors up to the
+daemon's own `SHUTDOWN_DEADLINE_MS` (5 s, `src/app/shutdown.ts`, B86); past it, it logs that it gave
+up, releases the lock and throws what a door failed with in time.
+
 ## Running the daemon
 
 `src/main.ts` reads the configuration, resolves `ANOMANDER_MODEL` through pi-ai's
 `builtinModels({ credentials })` and calls `startAnomander` (`src/app.ts`), the composition root
-that opens the store, builds the text and receipt cycles and starts the Telegram bot with long
+that opens the store, builds the text and receipt cycles (its parts live under `src/app/`) and starts the Telegram bot with long
 polling, while Telegram is configured.
 
 **Without Telegram** (`src/telegram-door.ts`) `@anomander/telegram` is never imported: nothing
 polls Telegram or is sent there, `started` resolves once the store is ready and `polling` only at
 `stop`. What only Telegram serves is absent: `/login` and `/logout` (the app logs in from its
-Suscripciones screen), `/mcp`, and the setup guide sent at start. The local channel only answers
+Suscripciones screen), `/mcp`, `/exportar`, and the setup guide sent at start. The local channel only answers
 (DK-4 AC5), so the messages sent unasked have no door: the due reminders, the morning digest and
 the weekly summary are not run (a reminder then goes out late once Telegram is set up), nor is
 the budget queue: a queued receipt stays queued, unread, since its reply could not be told
@@ -774,12 +924,54 @@ resolves them; under the desktop app that variable is the one handed over on std
 **Migrations and backups.** At start `applyMigrations` (`src/store/database.ts`) applies the
 `migrations/*.sql` files not yet recorded in `schema_migrations`, each in its own transaction. A
 database that records a version this build does not know is refused, with both version numbers in
-the error, and left untouched. When migrations are pending on a database that already holds some,
-it is first copied with `VACUUM INTO` beside its file as
-`<db>.backup-v<from>-<yyyymmddThhmmssZ>` (UTC, mode 600; `src/store/backup.ts`); the three newest
-such files are kept and older ones deleted. A fresh database gets no copy, and a copy that cannot
-be written stops the start with nothing applied. To go back, stop the daemon and put a backup in
+the error, and left untouched. When migrations are pending on a database that already holds some, it
+is first copied with `VACUUM INTO` beside its file as `<db>.backup-v<from>-<yyyymmddThhmmssZ>` (UTC,
+mode 600; `src/store/backup.ts`); the three newest such files are kept and older ones deleted.
+Copies stamped after the current time, by a clock that was once ahead or one that is now behind, are
+the first deleted, oldest-stamped first, but no new copy deletes more than the usual number, daily
+ones included (B52): a clock that stays behind loses one copy of the history per copy taken, as a
+right clock would. Limitation: a copy stamped ahead stays while the kept number is not exceeded or
+while it waits behind other copies stamped ahead, and, once its day arrives, can stand for that
+day's daily copy although it holds older data (for example when a daily run is missed). A fresh database gets no copy, and a copy that cannot be written stops the start with nothing
+applied. A copy is written as `<name>.partial` and takes its name only once complete (B54), so a
+daemon stopped while it copies leaves no file that counts as a backup; the next copy deletes the
+`.partial` files of its kind and their `-journal`. To go back, stop the daemon and put a backup in
 place of the database file, removing its `-wal` and `-shm`.
+
+The daily backup (B5, `src/backup/daily-backup.ts`) runs right after each retention run, so at
+startup and at `ANOMANDER_RETENTION_CRON`: it copies the database the same way as
+`<db>.backup-daily-<yyyymmddThhmmssZ>`, unless a copy stamped on the same UTC day, and not after
+now, is already there, and keeps the seven newest daily copies; the copies taken before migrations
+are pruned apart. It runs in a `finally`, so also when retention failed; after a successful
+retention the copy holds nothing retention erased. What "Borrar conversación" or a confirmed forget
+erases stays in the older daily copies until seven newer ones replace them: seven days when the
+daemon runs every day, longer when it does not (PRD §16). A copy that cannot be written is logged by
+its error code only, never its path, and is made at the next run; the daemon keeps running. The
+copies sit on the same disk as the database.
+
+**Ledger export.** `exportLedger` (B5, `src/store/export.ts`) writes the read views of RA-1
+(`gastos`, `lineas_de_compra`, `pendientes_de_confirmar`) as one CSV file each (RFC 4180, CRLF,
+a header row even with no rows) and all three in `ledger.json`, into a new
+`<data folder>/exports/<yyyymmddThhmmssZ>/` (`-1`, `-2`, … within the same second). The views are
+read in one transaction; folders get mode 700 and files 600, and a failed write leaves no partial
+folder. A CSV text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, also behind
+spaces or as the full-width `＝`, `＋`, `－`, `＠` (B54), or behind zero-width and other format
+characters (U+200B, U+200C, U+200D, U+2060, U+FEFF, …) or as the small-form `﹦`, `﹢`, `﹣`, `﹫`
+or the minus sign `−` (B86), or behind the next-line character U+0085 or as the figure and en
+dashes `‒`, `–` (B89), gets a leading `'`, so a spreadsheet never runs a merchant or product
+name read from a receipt as a formula; numbers are written as they are;
+`ledger.json` keeps the text as stored. Each `gastos` and `lineas_de_compra` row has its
+`moneda`; `por_moneda` of `pendientes_de_confirmar` is JSON text in its CSV file and an array in
+`ledger.json` (B71). No processor is called.
+
+`/exportar` (PRD R-29 AC3) in Telegram calls it with the folder of `ANOMANDER_DB_PATH` and replies
+S-79 with the four files in `files`; `@anomander/telegram` sends the text, then each file with
+`sendDocument`. A failed export replies S-80 and logs only the error's code, or its name when it has
+none, never its message or a path. An in-memory store (`ANOMANDER_DB_PATH=:memory:`) has no data
+folder: `exportLedger` throws `InMemoryStoreError`, writing nothing, so the export never lands in
+the folder the daemon was started from (B52). It runs in the chat's turn and gets the setup guide
+while setup is incomplete. In the app `/exportar` replies S-81 and writes nothing. Exports stay
+under `exports/` until deleted by hand.
 
 ## Configuration
 
@@ -853,7 +1045,8 @@ models: it measures how well each one reads the receipts in `evals/receipts/case
 out of git. See `evals/receipts/README.md`. The text evaluation (`scripts/eval-text.ts`,
 `pnpm eval:text`) does the same for messages: it measures whether each model returns the
 expected kind and fields for the cases in `evals/text/cases.json`, also out of git. See
-`evals/text/README.md`.
+`evals/text/README.md`. Both read amounts in `ANOMANDER_CURRENCY` (euros by default) or
+`--currency`, checked as `loadConfig` checks it.
 
 ## Invariants
 

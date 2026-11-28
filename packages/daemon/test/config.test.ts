@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig, loadLocale, parseModelId } from '../src/config.ts';
+import { loadConfig, loadCurrency, parseModelId } from '../src/config.ts';
 
 // PRD §14.4 and R-15 AC1.
 describe('parseModelId', () => {
@@ -44,6 +44,7 @@ describe('loadConfig', () => {
       inboxDir: './data/inbox',
       authPath: './data/auth.json',
       timeZone: 'Europe/Madrid',
+      currency: 'EUR',
       locale: 'es',
       apiToken: undefined,
       apiHost: '127.0.0.1',
@@ -214,15 +215,35 @@ describe('loadConfig', () => {
       /invalid configuration: ANOMANDER_LOCALE /,
     );
   });
-});
 
-// The scripts the shell runs beside the daemon (the MCP OAuth page) read the language alone.
-describe('loadLocale', () => {
-  it('reads ANOMANDER_LOCALE, and is Spanish when it is unset, empty or unknown', () => {
-    expect(loadLocale({ ANOMANDER_LOCALE: 'en' })).toBe('en');
-    expect(loadLocale({ ANOMANDER_LOCALE: 'es' })).toBe('es');
-    expect(loadLocale({})).toBe('es');
-    expect(loadLocale({ ANOMANDER_LOCALE: '' })).toBe('es');
-    expect(loadLocale({ ANOMANDER_LOCALE: 'fr' })).toBe('es');
+  // DK-25 (B15): the principal's currency, euros unless `ANOMANDER_CURRENCY` names another.
+  it('reads ANOMANDER_CURRENCY, euros by default, any case, and rejects what is not ISO 4217', () => {
+    const telegram = { TELEGRAM_BOT_TOKEN: '123:abc', ANOMANDER_PRINCIPAL_CHAT_ID: '4242' };
+    expect(loadConfig(telegram).currency).toBe('EUR');
+    expect(loadConfig({ ...telegram, ANOMANDER_CURRENCY: '' }).currency).toBe('EUR');
+    expect(loadConfig({ ...telegram, ANOMANDER_CURRENCY: 'usd' }).currency).toBe('USD');
+    expect(loadConfig({ ...telegram, ANOMANDER_CURRENCY: 'GBP' }).currency).toBe('GBP');
+    expect(() => loadConfig({ ...telegram, ANOMANDER_CURRENCY: 'XYZ' })).toThrow(
+      'invalid configuration: ANOMANDER_CURRENCY must be an ISO 4217 currency, such as EUR',
+    );
+    // Amounts are kept in hundredths, so a currency needs exactly two decimals.
+    for (const code of ['JPY', 'BHD']) {
+      expect(() => loadConfig({ ...telegram, ANOMANDER_CURRENCY: code })).toThrow(
+        `invalid configuration: ANOMANDER_CURRENCY must have two decimals, as EUR or USD do: ${code} has not`,
+      );
+    }
+  });
+
+  // B78: the evaluations read amounts in the currency the app would, checked the same way.
+  it('loadCurrency reads ANOMANDER_CURRENCY alone, as loadConfig does', () => {
+    expect(loadCurrency({})).toBe('EUR');
+    expect(loadCurrency({ ANOMANDER_CURRENCY: '' })).toBe('EUR');
+    expect(loadCurrency({ ANOMANDER_CURRENCY: 'gbp' })).toBe('GBP');
+    expect(() => loadCurrency({ ANOMANDER_CURRENCY: 'XYZ' })).toThrow(
+      'invalid configuration: ANOMANDER_CURRENCY must be an ISO 4217 currency, such as EUR',
+    );
+    expect(() => loadCurrency({ ANOMANDER_CURRENCY: 'JPY' })).toThrow(
+      'invalid configuration: ANOMANDER_CURRENCY must have two decimals, as EUR or USD do: JPY has not',
+    );
   });
 });

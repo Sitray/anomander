@@ -9,6 +9,7 @@ import type { ConnectedTool, Logger } from '../processor/ports.ts';
 import type { ConnectionsConfig, ServerConfig } from './config.ts';
 import type { Connection, ToolInfo } from './connection.ts';
 import { type OAuthKeeper, originScopedFetch } from './oauth.ts';
+import { programFor } from './web-search.ts';
 
 // DK-11: the MCP client. It connects to the servers of `mcp.json`, lists their tools and calls
 // one when `task.ts` decided that call runs. It decides nothing itself.
@@ -104,8 +105,8 @@ export const transportFor = (
 ): Transport =>
   server.kind === 'process'
     ? new StdioClientTransport({
-        command: server.command,
-        args: server.args,
+        // The web search preset runs its pinned, installed copy (B9).
+        ...programFor(server),
         // The SDK adds only HOME, LOGNAME, PATH, SHELL, TERM and USER: a server never gets the
         // daemon's own environment, which holds its secrets.
         env: server.env,
@@ -137,6 +138,11 @@ export interface Connections {
 
 export interface ConnectionsDeps {
   config: ConnectionsConfig;
+  /**
+   * DK-24 AC2: `serverIdentity` of each server, from the file as written (`ReadConnections`); a
+   * server with none cannot be told apart, and no call of it is ever granted.
+   */
+  identities?: Readonly<Record<string, string>>;
   logger: Logger;
   /** How a server is reached; tests join one in memory. */
   open?: (name: string, server: ServerConfig) => Promise<Transport>;
@@ -203,6 +209,9 @@ export const createConnections = (deps: ConnectionsDeps): Connections => {
               close: made.close,
               connection: {
                 ...made.connection,
+                ...(deps.identities?.[name] === undefined
+                  ? {}
+                  : { identity: deps.identities[name] }),
                 asksWith: argumentsThatAsk(server),
                 call: async (tool, args) => {
                   try {

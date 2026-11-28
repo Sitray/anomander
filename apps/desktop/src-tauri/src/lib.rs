@@ -9,11 +9,14 @@ pub mod daemon;
 pub mod data_dir;
 pub mod diagnostics;
 pub mod file_mode;
+pub mod hotkey;
 pub mod ledger_import;
+pub mod locale;
 pub mod login;
 pub mod notch;
 pub mod notification;
 pub mod oauth_connect;
+pub mod platform;
 pub mod screen;
 pub mod secure_store;
 pub mod setup;
@@ -25,12 +28,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
 
 use crate::connections::{ConnectionsView, ServerInput};
-use crate::daemon::launch::{daemon_entry, find_node, launch_token, search_path};
+use crate::daemon::launch::{launch_token, Bundled, DaemonRuntime};
 use crate::daemon::supervisor::{Options, Prepared, Supervisor, Update};
 use crate::data_dir::{DataDir, FOLDER_NAME};
 use crate::diagnostics::log_file::{self, LogFile};
@@ -41,12 +44,14 @@ use crate::oauth_connect::{open_in_browser, OAuthConnect};
 use crate::secure_store::SecretStore;
 use crate::setup::{load_settings, Settings, SetupInput};
 use crate::shell::Core;
-use crate::snapshot::{DaemonState, Snapshot};
+use crate::snapshot::{DaemonState, NotificationMode, Snapshot};
 
 /// `SNAPSHOT_EVENT` of `shell.ts`.
 pub const SNAPSHOT_EVENT: &str = "shell://snapshot";
 /// `STOP_TASK_EVENT` of `shell.ts`.
 pub const STOP_TASK_EVENT: &str = "shell://stop-task";
+/// `CHAT_SHOWN_EVENT` of `shell.ts`: the chat window was shown again (B48).
+pub const CHAT_SHOWN_EVENT: &str = "shell://chat-shown";
 /// `LOGIN_EVENT` of `shell.ts`: a `login::Step` while a subscription login runs (DK-15).
 pub const LOGIN_EVENT: &str = "shell://login";
 const MAIN_WINDOW: &str = "main";
@@ -61,19 +66,16 @@ struct Logins {
 
 impl Logins {
     /// Runs the login of `provider_id` with the daemon package's script, as `Core::connect_oauth`
-    /// runs its own: the daemon runs meanwhile, and nothing is stored here.
+    /// runs its own, with the same Node and daemon (`Core::daemon_runtime`): the daemon runs
+    /// meanwhile, and nothing is stored here.
     fn run(
         &self,
+        runtime: DaemonRuntime,
         provider_id: &str,
         open: &dyn Fn(&str) -> Result<(), String>,
         notify: &dyn Fn(login::Step),
     ) -> Result<login::Ran, String> {
-        let path = search_path(std::env::var("PATH").ok().as_deref());
-        let node =
-            find_node(std::env::var("ANOMANDER_NODE").ok().as_deref(), &path).ok_or_else(|| {
-                format!("node was not found on {path}; set ANOMANDER_NODE to its path")
-            })?;
-        let entry = daemon_entry(std::env::var("ANOMANDER_DAEMON_ENTRY").ok().as_deref());
+        let DaemonRuntime { node, entry, path } = runtime;
         let script = login::script_of(&entry)
             .filter(|script| script.is_file())
             .ok_or_else(|| format!("the login is not next to {}", entry.display()))?;
@@ -149,7 +151,10 @@ impl Publisher {
     }
 }
 
-fn show_chat(app: &AppHandle) {
+/// Every way of showing the chat comes through here. Closing it only hides it, and on Windows the
+/// page never learns it was hidden: the window is told, so it shows the stored conversation again
+/// (B48).
+fn show_chat<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let shown = window
             .unminimize()
@@ -157,6 +162,9 @@ fn show_chat(app: &AppHandle) {
             .and_then(|()| window.set_focus());
         if let Err(error) = shown {
             eprintln!("could not open the chat: {error}");
+        }
+        if let Err(error) = app.emit_to(MAIN_WINDOW, CHAT_SHOWN_EVENT, ()) {
+            eprintln!("could not tell the window it was shown: {error}");
         }
     }
 }
@@ -272,7 +280,10 @@ async fn connect_subscription(app: AppHandle, provider_id: String) -> Result<Log
                 eprintln!("could not tell the window about the login: {error}");
             }
         };
-        let ran = shell.logins.run(&provider_id, &open_in_browser, &notify)?;
+        let runtime = shell.core.daemon_runtime()?;
+        let ran = shell
+            .logins
+            .run(runtime, &provider_id, &open_in_browser, &notify)?;
         if let Some(credential) = ran.credential {
             shell
                 .supervisor
@@ -353,17 +364,29 @@ fn set_thinking(app: AppHandle, thinking: bool) -> Result<(), String> {
 }
 
 /// An answer arrived in the chat: notifies it, unless the principal is looking at the window.
+/// DK-22: with "Solo avisar" it says only that there is something.
 #[tauri::command]
 fn notify_reply(app: AppHandle, text: String) -> Result<(), String> {
     if chat_in_front(&app) {
         return Ok(());
     }
+    let mode = app.state::<Shell>().core.notifications();
     app.notification()
         .builder()
         .title("ANOMANDER")
-        .body(notification::body(&text))
+        .body(notification::shown(mode, &text, locale::current()))
         .show()
         .map_err(|error| error.to_string())
+}
+
+/// DK-22 (B29): saves what the notifications show, at once; the daemon is not started again.
+#[tauri::command]
+async fn set_notifications(app: AppHandle, mode: NotificationMode) -> Result<Snapshot, String> {
+    blocking(app, move |shell| {
+        shell.core.set_notifications(mode)?;
+        Ok(shell.snapshot())
+    })
+    .await
 }
 
 /// How long the app the principal was using takes to come back to the front once ours hides.
@@ -402,6 +425,24 @@ fn after_screen_work<T>(app: &AppHandle, keep_hidden: bool, outcome: &Result<T, 
 #[tauri::command]
 fn reveal(app: AppHandle) {
     come_back(&app);
+}
+
+/// B25: `address` as the browser gets it, when it is an absolute `http` or `https` address with a
+/// host and no user name; `None` for anything else: another scheme (`javascript:`, `file:`), a
+/// relative address, or one that does not parse.
+fn web_address(address: &str) -> Option<String> {
+    let url = tauri::Url::parse(address).ok()?;
+    let web = matches!(url.scheme(), "http" | "https");
+    let host = url.host_str().is_some_and(|host| !host.is_empty());
+    let named = !url.username().is_empty() || url.password().is_some();
+    (web && host && !named).then(|| url.as_str().to_owned())
+}
+
+/// B25: opens a web address of a reply in the principal's browser, never in the window.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    let address = web_address(&url).ok_or("only an http or https address opens")?;
+    open_in_browser(&address)
 }
 
 /// A task goes by itself, or no longer does: the menu bar offers to stop it and shows the work,
@@ -511,6 +552,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 /// DK-6 AC4: the report of `diagnostics::report` to the clipboard, and a notification that says
 /// whether it is there.
 fn copy_diagnostics(app: &AppHandle, shell: &Shell) {
+    let locale = locale::current();
     let view = tray::View {
         status: shell.supervisor.current().status,
         thinking: false,
@@ -524,25 +566,33 @@ fn copy_diagnostics(app: &AppHandle, shell: &Shell) {
     let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let facts = Facts {
         app_version: &app.package_info().version.to_string(),
-        os_version: &report::os_version(),
-        daemon: tray::labels(&view).status,
+        os_version: &report::os_version(locale),
+        daemon: tray::labels(&view, locale).status,
     };
-    let text = report::report(&facts, &lines, &secrets);
+    let text = report::report(&facts, &lines, &secrets, locale);
+    // DK-22: every notification the shell shows follows "Solo avisar".
+    let mode = shell.core.notifications();
     let handle = app.clone();
     // The pasteboard belongs to the main thread.
     let copied = app.run_on_main_thread(move || {
         let said = match handle.clipboard().write_text(text) {
-            Ok(()) => "Diagnóstico copiado. Pégalo donde lo necesites.",
+            Ok(()) => locale.pick(
+                "Diagnóstico copiado. Pégalo donde lo necesites.",
+                "Diagnostics copied. Paste them wherever you need them.",
+            ),
             Err(error) => {
                 eprintln!("could not copy the diagnostic report: {error}");
-                "No se ha podido copiar el diagnóstico."
+                locale.pick(
+                    "No se ha podido copiar el diagnóstico.",
+                    "The diagnostics could not be copied.",
+                )
             }
         };
         let shown = handle
             .notification()
             .builder()
             .title("ANOMANDER")
-            .body(said)
+            .body(notification::shown(mode, said, locale))
             .show();
         if let Err(error) = shown {
             eprintln!("could not say the diagnostic report was copied: {error}");
@@ -587,16 +637,25 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         auth_path: data.daemon_paths().auth,
         session: login::Session::default(),
     };
-    // `TZ` is the zone of this machine's clock, never the app's own variable: the daemon
-    // refuses one that is not an IANA name.
-    let environment: shell::Environment = Box::new(|name| match name {
-        "TZ" => daemon::launch::system_time_zone(),
-        _ => std::env::var(name).ok(),
-    });
+    let environment = environment(locale::current());
+    // B11: a release app carries its daemon and its Node; a build run from the repository, none.
+    let bundled = app
+        .path()
+        .resource_dir()
+        .ok()
+        .and_then(|resources| Bundled::find(&resources));
+    match &bundled {
+        Some(bundled) => eprintln!(
+            "the daemon is the one the app carries: {}",
+            bundled.entry().display()
+        ),
+        None => eprintln!("the app carries no daemon: it runs this repository's"),
+    }
     let core = Arc::new(Core::new(
         data,
         Box::new(secure_store::SystemStore),
         environment,
+        bundled,
         settings,
         token,
     ));
@@ -620,8 +679,15 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |update| publisher.publish(update)),
         Options::default(),
     );
-    tray::build(app, &supervisor.current().status, on_menu)?;
+    tray::build(
+        app,
+        &supervisor.current().status,
+        locale::current(),
+        on_menu,
+    )?;
     notch::build(app)?;
+    // DK-20: after the tray, which can bring the chat too; without the hotkey the app still works.
+    hotkey::install(app.handle());
     app.manage(Shell {
         core,
         supervisor,
@@ -634,6 +700,17 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The app's own environment as the shell reads it. `TZ` is the zone of this machine's clock and
+/// `ANOMANDER_LOCALE` the system's language, never the app's own variables: the daemon refuses a
+/// zone that is not an IANA name, and speaks the language the window and the menu bar speak.
+fn environment(locale: locale::Locale) -> shell::Environment {
+    Box::new(move |name| match name {
+        "TZ" => daemon::launch::system_time_zone(),
+        "ANOMANDER_LOCALE" => Some(locale.as_str().to_owned()),
+        _ => std::env::var(name).ok(),
+    })
+}
+
 /// A one-time import of a Docker install's `.env`, asked for with `ANOMANDER_IMPORT_ENV=<path>` at
 /// launch: its secrets go to the Keychain and the rest to the settings, as a save from the setup
 /// screen would (DK-5). Without the variable the app never reads a `.env` (DK-5 AC3).
@@ -643,7 +720,7 @@ fn import_env_file(core: &Core) {
     };
     let imported = std::fs::read_to_string(&path)
         .map_err(|error| error.to_string())
-        .and_then(|text| core.save_setup(&setup::setup_from_env_file(&text)));
+        .and_then(|text| core.save_setup(&setup::setup_from_env_file(&text, &core.setup_state())));
     match imported {
         Ok(()) => eprintln!("imported the setup from {}", path.to_string_lossy()),
         Err(error) => eprintln!("could not import the setup: {error}"),
@@ -658,9 +735,17 @@ fn quit(app: &AppHandle) {
 }
 
 pub fn run() {
+    // Read once, before any text or webview: the window, the notch, the menu bar and the daemon
+    // speak the same language for the whole life of the app.
+    let locale = locale::system();
+    locale::choose(locale);
     let app = tauri::Builder::default()
+        .plugin(locale::plugin(locale))
+        .plugin(platform::plugin())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        // DK-21: the file dialog of the ledger import; the window may only open it.
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             save_setup,
@@ -678,10 +763,12 @@ pub fn run() {
             stop_daemon,
             set_thinking,
             notify_reply,
+            set_notifications,
             capture_screen,
             perform_action,
             reveal,
-            set_task_running
+            set_task_running,
+            open_link
         ])
         .setup(set_up)
         .on_window_event(|window, event| {
@@ -717,4 +804,80 @@ pub fn run() {
         RunEvent::Reopen { .. } => show_chat(app),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use locale::Locale;
+
+    /// B48: every way of showing the chat tells the window, which then shows the stored
+    /// conversation again: on Windows the page never learns it was hidden by itself.
+    #[test]
+    fn showing_the_chat_tells_the_window_it_was_shown_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::Listener;
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::generate_context!(test = true))
+            .expect("the mock app builds");
+        let window = match app.get_webview_window(MAIN_WINDOW) {
+            Some(window) => window,
+            None => tauri::WebviewWindowBuilder::new(&app, MAIN_WINDOW, Default::default())
+                .build()
+                .expect("the window builds"),
+        };
+        let heard = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&heard);
+        window.listen(CHAT_SHOWN_EVENT, move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+
+        show_chat(app.handle());
+
+        assert_eq!(heard.load(Ordering::SeqCst), 1);
+        // The name `shell.ts` listens for.
+        assert!(include_str!("../../src/shell.ts")
+            .contains(&format!("CHAT_SHOWN_EVENT = '{CHAT_SHOWN_EVENT}'")));
+    }
+
+    /// B25: only an absolute `http` or `https` address with a host, and no user name, reaches
+    /// the browser; it goes as the parser wrote it.
+    #[test]
+    fn a_link_opens_only_an_absolute_web_address() {
+        assert_eq!(
+            web_address("https://example.com/a b?q=1#x").as_deref(),
+            Some("https://example.com/a%20b?q=1#x")
+        );
+        assert_eq!(
+            web_address("http://example.com").as_deref(),
+            Some("http://example.com/")
+        );
+        for refused in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "mailto:ana@example.com",
+            "ftp://example.com/a",
+            "data:text/html,hi",
+            "example.com/a",
+            "//example.com/a",
+            "/etc/passwd",
+            "https://ana@example.com/",
+            "https://ana:secret@example.com/",
+            "https://",
+            "",
+        ] {
+            assert_eq!(web_address(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_daemon_is_handed_the_language_the_shell_read_whatever_the_app_was_started_with() {
+        for locale in [Locale::Es, Locale::En] {
+            assert_eq!(
+                environment(locale)("ANOMANDER_LOCALE").as_deref(),
+                Some(locale.as_str())
+            );
+        }
+    }
 }

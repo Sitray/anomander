@@ -1,6 +1,12 @@
-// DK-4: the conversation as the window shows it. A pure reducer: it lives in memory only and is
-// gone when the window is (never localStorage or disk).
-import type { ChatButton, ChatReply, ComputerAction } from '@anomander/protocol';
+// DK-4: the conversation as the window shows it. A pure reducer, in memory only (never
+// localStorage or disk): the daemon keeps what was said, and the window shows it again (DK-16).
+import type {
+  ChatButton,
+  ChatNotice,
+  ChatReply,
+  ChatStoredMessage,
+  ComputerAction,
+} from '@anomander/protocol';
 import type { Attachment } from './attachments.ts';
 import type { ConnectionState, Outcome } from './chat-client.ts';
 
@@ -21,6 +27,20 @@ export interface OwnMessage {
   delivery: Delivery;
   /** `null` until it left through the socket. */
   requestId: string | null;
+  /** DK-16: a stored message that came through Telegram. */
+  door?: 'telegram';
+  /** DK-21: when it was written, ISO 8601; absent when not known. */
+  at?: string;
+  /**
+   * B55 (PRD R-27 AC3): a text the login took, such as a pasted code: its words are dropped
+   * (`text` is empty) and the window says only that it was one, as Telegram deletes it.
+   */
+  hidden?: true;
+  /**
+   * B81 (DK-4 AC7): it left while a login started in Telegram waited for a pasted text, so the
+   * login takes it if it arrives. If its answer never comes (`unknown`), it is masked as `hidden`.
+   */
+  toLogin?: true;
 }
 
 /** DK-13: the look at the screen or the task on the computer a plain text was routed to. */
@@ -71,6 +91,27 @@ export interface BotMessage {
   proposal: Proposal | null;
   /** `null` for every reply that announces no route the window starts. */
   start: Start | null;
+  /** DK-11 AC13: the web search the reply says is missing; `null` when it says nothing so. */
+  offer: Offer | null;
+  /** DK-16: a stored message that came through Telegram. */
+  door?: 'telegram';
+  /** DK-22: when a message sent unasked was sent; only on one that came as a `notice`. */
+  sentAt?: string;
+  /** DK-21: when the daemon sent it, ISO 8601; absent when not known. */
+  at?: string;
+}
+
+/** DK-11 AC13: the web search offered in one press, and the request asked again once added. */
+export interface Offer {
+  /** The text the reply answered, asked again once the web search is there. */
+  ask: string;
+  /** `already`: a server had its name before the press, so nothing was saved. */
+  state: 'offered' | 'adding' | 'failed' | 'added' | 'already';
+  /**
+   * Why it `failed`: `not_back` when it was added but the daemon that reads it did not come back
+   * in time, so the request was not asked again; `null` when it could not be added.
+   */
+  why: 'not_back' | null;
 }
 
 export type Message = OwnMessage | BotMessage;
@@ -83,11 +124,11 @@ export interface Conversation {
 export type ConversationAction =
   | { type: 'connection'; state: ConnectionState }
   /** The principal sent a message; it has not left yet. */
-  | { type: 'said'; id: string; text: string; attachments: Attachment[] }
+  | { type: 'said'; id: string; text: string; attachments: Attachment[]; at?: string }
   /** The principal asked to send a message that was not sent again. */
   | { type: 'retried'; id: string }
   /** A message left through the socket as `requestId`, or could not leave at all (`null`). */
-  | { type: 'left'; id: string; requestId: string | null }
+  | { type: 'left'; id: string; requestId: string | null; toLogin?: boolean }
   /** A press on a button of the reply `id` left as `requestId`, or could not leave (`null`). */
   | { type: 'pressed'; id: string; data: string; requestId: string | null }
   /**
@@ -115,7 +156,19 @@ export type ConversationAction =
    */
   | { type: 'not_performed'; id: string; seen?: string; text?: string }
   /** The principal stopped at the proposal of the reply `id`. */
-  | { type: 'refused'; id: string };
+  | { type: 'refused'; id: string }
+  /** DK-11 AC13: the web search offered by the reply `id` is being added, was, or was not. */
+  | { type: 'offer'; id: string; state: Offer['state']; why?: Offer['why'] }
+  /**
+   * DK-16: the stored conversation, oldest first; shown only while nothing else is. With
+   * `replacing`, it replaces the messages asked over, if they are still the ones shown (B48);
+   * what the store cannot give back stays, after it (`isCarried`).
+   */
+  | { type: 'history'; messages: ChatStoredMessage[]; replacing?: Message[] }
+  /** DK-16: the daemon erased the stored conversation. */
+  | { type: 'cleared' }
+  /** DK-22: ANOMANDER sent this unasked; its buttons answer it as a reply's do. */
+  | { type: 'notice'; notice: ChatNotice };
 
 export const emptyConversation: Conversation = { connection: 'offline', messages: [] };
 
@@ -128,6 +181,73 @@ const leftAs = (requestId: string | null): Pick<OwnMessage, 'delivery' | 'reques
   requestId,
   delivery: requestId === null ? 'not_sent' : 'pending',
 });
+
+/**
+ * DK-11 AC13: the web search is offered in answer to a plain text the principal typed, which is
+ * asked again once it is added.
+ */
+const offerFor = (
+  messages: Message[],
+  requestId: string,
+  offer: string | undefined,
+): Offer | null => {
+  if (offer !== 'web_search') return null;
+  const asked = messages.find(
+    (message) => message.kind === 'own' && message.requestId === requestId,
+  );
+  if (asked?.kind !== 'own' || asked.attachments.length > 0 || asked.text.trim() === '')
+    return null;
+  return { ask: asked.text, state: 'offered', why: null };
+};
+
+/** DK-16: a stored message as the window shows it: handled, and nothing in it is armed again. */
+const fromStore = (stored: ChatStoredMessage): Message => {
+  const id = `stored:${stored.id}`;
+  const door = stored.door === 'telegram' ? { door: 'telegram' as const } : {};
+  const { at } = stored;
+  if (stored.from === 'principal') {
+    const { text } = stored;
+    return {
+      kind: 'own',
+      id,
+      text,
+      attachments: [],
+      delivery: 'delivered',
+      requestId: null,
+      at,
+      ...door,
+    };
+  }
+  const { channelRef, text } = stored;
+  return {
+    kind: 'bot',
+    id,
+    // A button without the reply it belongs to could not be answered.
+    channelRef: channelRef ?? '',
+    text,
+    buttons: channelRef === null ? [] : stored.buttons,
+    press: null,
+    proposal: null,
+    start: null,
+    offer: null,
+    at,
+    ...door,
+  };
+};
+
+/** DK-22: a message that came unasked as a `notice`. */
+const isNotice = (message: Message): boolean =>
+  message.kind === 'bot' && message.sentAt !== undefined;
+
+/**
+ * DK-22 AC3: whether the stored message is that notice: kept with its reference (the app
+ * delivered it first), or with Telegram's, then the same words sent no earlier than it.
+ */
+const holds = (stored: ChatStoredMessage, notice: Message): boolean =>
+  notice.kind === 'bot' &&
+  stored.from === 'anomander' &&
+  (stored.channelRef === notice.channelRef ||
+    (stored.text === notice.text && stored.at >= (notice.sentAt ?? '')));
 
 const settle = (message: Message, requestId: string, delivery: Delivery): Message => {
   if (message.kind === 'own') {
@@ -178,6 +298,7 @@ export const reduceConversation = (
             attachments: action.attachments,
             delivery: 'pending',
             requestId: null,
+            ...(action.at === undefined ? {} : { at: action.at }),
           },
         ],
       };
@@ -190,7 +311,11 @@ export const reduceConversation = (
     case 'left':
       return mapped((message) =>
         message.kind === 'own' && message.id === action.id
-          ? { ...message, ...leftAs(action.requestId) }
+          ? {
+              ...message,
+              ...leftAs(action.requestId),
+              ...(action.toLogin === true && action.requestId !== null ? { toLogin: true } : {}),
+            }
           : message,
       );
     case 'pressed':
@@ -203,8 +328,26 @@ export const reduceConversation = (
       const settled = mapped((message) =>
         settle(message, action.requestId, deliveryOf(action.outcome)),
       );
+      // B55, B81 (PRD R-27 AC3): a text the daemon says a waiting login took is stored nowhere,
+      // so the window keeps none of its words either. Any other `done` keeps them. One that left
+      // while a login waited and whose answer never came may have been taken: it goes the same way.
+      const taken = action.outcome.type === 'done' && action.outcome.taken === 'login';
+      const lost = action.outcome.type === 'unknown';
+      if (taken || lost) {
+        return {
+          ...settled,
+          messages: settled.messages.map((message) =>
+            message.kind === 'own' &&
+            message.requestId === action.requestId &&
+            message.attachments.length === 0 &&
+            (taken || message.toLogin === true)
+              ? { ...message, text: '', hidden: true }
+              : message,
+          ),
+        };
+      }
       if (action.outcome.type !== 'reply') return settled;
-      const { channelRef, text, buttons } = action.outcome.reply;
+      const { channelRef, text, buttons, sentAt } = action.outcome.reply;
       return {
         ...settled,
         // The answer is always a new message, even to a press (DK-4 AC3).
@@ -216,8 +359,10 @@ export const reduceConversation = (
             channelRef,
             text,
             buttons,
+            at: sentAt,
             press: null,
             proposal: action.proposal ?? null,
+            offer: offerFor(settled.messages, action.requestId, action.outcome.reply.offer),
             // Pending from the start: the capture is taken before anything leaves.
             start:
               action.start === undefined
@@ -233,6 +378,15 @@ export const reduceConversation = (
         ...leftAs(action.requestId),
         captureUrl: action.captureUrl ?? null,
       }));
+    case 'offer':
+      return mapped((message) =>
+        message.kind === 'bot' && message.id === action.id && message.offer !== null
+          ? {
+              ...message,
+              offer: { ...message.offer, state: action.state, why: action.why ?? null },
+            }
+          : message,
+      );
     case 'restarted':
       return starting(action.id, (start) => ({
         ...start,
@@ -271,6 +425,47 @@ export const reduceConversation = (
       );
     case 'refused':
       return answered(action.id, { data: 'refuse', delivery: 'delivered', requestId: null });
+    case 'history':
+      if (action.replacing !== undefined) {
+        // Something changed since it was asked: what is shown now may not be in it.
+        if (messages !== action.replacing) return conversation;
+        const carried = messages.filter(isCarried);
+        return { ...conversation, messages: [...action.messages.map(fromStore), ...carried] };
+      }
+      // A daemon that restarted while the window shows the conversation: it is already here.
+      // DK-22 AC3: unless all that is shown came unasked meanwhile, as when the app connects
+      // and the jobs that waited for it send at once: then the saved conversation comes first,
+      // and after it each notice it does not hold yet.
+      if (!messages.every(isNotice)) return conversation;
+      return {
+        ...conversation,
+        messages: [
+          ...action.messages.map(fromStore),
+          ...messages.filter((notice) => !action.messages.some((stored) => holds(stored, notice))),
+        ],
+      };
+    case 'cleared':
+      return { ...conversation, messages: [] };
+    case 'notice': {
+      const { channelRef, text, buttons, sentAt } = action.notice;
+      const id = `notice:${channelRef}`;
+      // The same notice twice is shown once.
+      if (messages.some((message) => message.id === id)) return conversation;
+      const shown: BotMessage = {
+        kind: 'bot',
+        id,
+        channelRef,
+        text,
+        buttons,
+        press: null,
+        proposal: null,
+        start: null,
+        offer: null,
+        sentAt,
+        at: sentAt,
+      };
+      return { ...conversation, messages: [...messages, shown] };
+    }
   }
 };
 
@@ -280,4 +475,59 @@ export const isWaiting = (conversation: Conversation): boolean =>
     message.kind === 'own'
       ? message.delivery === 'pending'
       : message.press?.delivery === 'pending' || message.start?.delivery === 'pending',
+  );
+
+/**
+ * DK-19: the answer owed now, the latest one: a text, a receipt, a look at the screen, or a step
+ * (a press, or a step of a task on the computer). `requestId` is `null` until it left.
+ */
+export interface Owed {
+  kind: 'text' | 'receipt' | 'screen' | 'step';
+  requestId: string | null;
+}
+
+export const owedAnswer = (conversation: Conversation): Owed | null => {
+  for (const message of [...conversation.messages].reverse()) {
+    if (message.kind === 'own') {
+      if (message.delivery !== 'pending') continue;
+      const kind = message.attachments.length > 0 ? 'receipt' : 'text';
+      return { kind, requestId: message.requestId };
+    }
+    const { start, press } = message;
+    if (start?.delivery === 'pending') {
+      return { kind: start.route.to === 'screen' ? 'screen' : 'step', requestId: start.requestId };
+    }
+    if (press?.delivery === 'pending') return { kind: 'step', requestId: press.requestId };
+  }
+  return null;
+};
+
+/** Whether `delivery` says the daemon may never have had it. */
+const mayBeMissing = (delivery: Delivery | undefined): boolean =>
+  delivery === 'not_sent' || delivery === 'unknown';
+
+/**
+ * B48: what stays when the stored conversation replaces what is shown, after it: what the daemon
+ * may never have had (a message not sent, or that it cannot know arrived; a press it cannot know
+ * arrived), and what the store never arms again (a look or a task a reply started and that did
+ * not leave or may not have; a web search offered and not added).
+ */
+const isCarried = (message: Message): boolean =>
+  message.kind === 'own'
+    ? mayBeMissing(message.delivery)
+    : message.press?.delivery === 'unknown' ||
+      mayBeMissing(message.start?.delivery) ||
+      message.offer?.state === 'offered' ||
+      message.offer?.state === 'failed';
+
+/**
+ * B48: whether the stored conversation may replace what is shown: nothing is owed an answer,
+ * waits for "Permitir", or is being added.
+ */
+export const isReplaceable = (conversation: Conversation): boolean =>
+  !isWaiting(conversation) &&
+  conversation.messages.every(
+    (message) =>
+      message.kind === 'own' ||
+      ((message.proposal === null || message.press !== null) && message.offer?.state !== 'adding'),
   );

@@ -4,16 +4,20 @@
 // not a pass/fail test, so it exits 0 once it has run. It calls the real models named on the
 // command line and costs one processor call per case, run and model.
 //
-//   pnpm eval:text [--model provider/id ...] [--runs 3] [--file evals/text/cases.json]
+//   pnpm eval:text [--model provider/id ...] [--runs 3] [--file evals/text/cases.json] [--currency EUR]
+//
+// A case may name its own principal `currency`, and each of its `expenses` its own (B87).
 //
 // Without `--model`, it interprets with `ANOMANDER_MODEL`. See `evals/text/README.md`.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { weekdayOf } from '@anomander/core';
+import { getCurrency, isCurrency, setCurrency } from '@anomander/protocol';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { z } from 'zod';
-import { parseModelId } from '../src/config.ts';
+import { loadCurrency, parseModelId } from '../src/config.ts';
 import { createPiAiTextInterpreter } from '../src/processor/text-interpreter.ts';
 
 /** What the envelope must hold: `kind`, plus any field to compare; others are not compared. */
@@ -31,6 +35,22 @@ const caseSchema = z.object({
   pending: z
     .array(z.object({ id: z.int(), text: z.string(), when: z.string().nullable() }))
     .default([]),
+  /** The principal's currency for this case (B87); the run's when absent. */
+  currency: z.string().optional(),
+  /** The recent expenses a typed correction may point at (R-7 AC7), newest first. */
+  expenses: z
+    .array(
+      z.object({
+        id: z.int(),
+        total_cents: z.int(),
+        /** The expense's own currency (DK-25, B87); the case's principal currency when absent. */
+        currency: z.string().optional(),
+        merchant: z.string().nullable(),
+        category: z.string().nullable(),
+        occurred_on: z.string(),
+      }),
+    )
+    .optional(),
   /** One expectation, or several when more than one answer is right. */
   expect: z.union([expectSchema, z.array(expectSchema).min(1)]),
   note: z.string().optional(),
@@ -105,11 +125,10 @@ const envelopeOf = (text: string): Record<string, unknown> | null => {
   }
 };
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
 const { values } = parseArgs({
   options: {
     model: { type: 'string', multiple: true },
+    currency: { type: 'string' },
     runs: { type: 'string', default: '3' },
     file: {
       type: 'string',
@@ -118,6 +137,16 @@ const { values } = parseArgs({
   },
 });
 const modelIds = values.model ?? [process.env.ANOMANDER_MODEL ?? ''];
+// B78: the principal's currency, as the daemon reads it (`ANOMANDER_CURRENCY`, euros by default),
+// or `--currency`; the prompts ask for amounts in it. A currency the daemon refuses stops here.
+try {
+  setCurrency(
+    loadCurrency({ ANOMANDER_CURRENCY: values.currency ?? process.env.ANOMANDER_CURRENCY }),
+  );
+} catch (error) {
+  console.error((error as Error).message);
+  process.exit(1);
+}
 const runs = Number.parseInt(values.runs, 10);
 // pnpm runs the script in this package; a relative `--file` means where the command was typed.
 const file = resolve(process.env.INIT_CWD ?? process.cwd(), values.file);
@@ -129,8 +158,33 @@ if (cases.length === 0 || !(runs > 0)) {
   process.exit(1);
 }
 
+// B87: each case's own currency is checked as the daemon checks `ANOMANDER_CURRENCY`, for every
+// case before any model is called, so a currency the daemon refuses never costs a provider call.
+// An expense's own currency only has to be an ISO 4217 code: a stored expense may be in one
+// without cents.
+for (const item of cases) {
+  for (const expense of item.expenses ?? []) {
+    if (expense.currency !== undefined && !isCurrency(expense.currency)) {
+      console.error(
+        `case ${item.name}: expense ${expense.id} has ${expense.currency}, which is no ISO 4217 currency`,
+      );
+      process.exit(1);
+    }
+  }
+  if (item.currency === undefined) continue;
+  try {
+    item.currency = loadCurrency({ ANOMANDER_CURRENCY: item.currency });
+  } catch (error) {
+    console.error(`case ${item.name}: ${(error as Error).message}`);
+    process.exit(1);
+  }
+}
+
 const models = builtinModels();
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+
+/** The run's currency, which a case may replace with its own `currency` (B87). */
+const runCurrency = getCurrency();
 
 for (const modelId of modelIds) {
   const { provider, id } = parseModelId(modelId);
@@ -155,8 +209,15 @@ for (const modelId of modelIds) {
   const byKind = new Map<string, { right: number; total: number }>();
   for (const item of cases) {
     const wants = Array.isArray(item.expect) ? item.expect : [item.expect];
+    // B87: a case may run after the principal chose another currency; the prompt follows it.
+    setCurrency(item.currency ?? runCurrency);
+    // The expenses as the daemon gives them: each total in its own currency (DK-25).
+    const expenses = item.expenses?.map(({ total_cents, currency, ...expense }) => ({
+      ...expense,
+      total: { cents: total_cents, currency: currency ?? getCurrency() },
+    }));
     const today = item.now.slice(0, 10);
-    const weekday = WEEKDAYS[new Date(`${today}T12:00:00Z`).getUTCDay()];
+    const weekday = weekdayOf(today);
     const outcomes: string[] = [];
     for (let run = 0; run < runs; run++) {
       raw = '';
@@ -167,7 +228,20 @@ for (const modelId of modelIds) {
         recent: [],
         memories: item.memories.map((memory) => ({ ...memory, mode: memory.mode as 'declared' })),
         capabilities: { reminders: { now: item.now, weekday, pending: item.pending } },
+        ...(expenses === undefined ? {} : { expenses }),
       });
+      // A provider that refuses (a spent quota, a network error) measures nothing about the
+      // prompt: say so and stop, so it never reads as a wrong answer. The reason is the
+      // provider's, never the message.
+      if (
+        interpretation.kind === 'budget_exhausted' ||
+        (interpretation.kind === 'failed' && interpretation.reason.startsWith('processor '))
+      ) {
+        const reason =
+          interpretation.kind === 'failed' ? interpretation.reason : 'the AI budget is spent';
+        console.error(`\nThe provider failed, so the run stops: ${reason.slice(0, 200)}`);
+        process.exit(1);
+      }
       const envelope = envelopeOf(raw);
       const misses = wants.map((want) => missesOf(want, envelope));
       const best = misses.reduce((a, b) => (b.length < a.length ? b : a));

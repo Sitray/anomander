@@ -13,7 +13,7 @@ import {
   type Reply,
   strings,
 } from '@anomander/protocol';
-import { type Api, Bot, type Context, GrammyError, type Transformer } from 'grammy';
+import { type Api, Bot, type Context, GrammyError, InputFile, type Transformer } from 'grammy';
 import type { InlineKeyboardMarkup, Message } from 'grammy/types';
 
 export interface TelegramLogger {
@@ -110,28 +110,55 @@ const keyboard = (reply: TelegramReply): { reply_markup: InlineKeyboardMarkup } 
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A message or a document, such as a file of the export (R-29 AC3), is sent again when refused.
+const RETRIED_METHODS = new Set(['sendMessage', 'sendDocument']);
+
 /**
- * Retries `sendMessage` when Telegram answers 429 (after its `retry_after`, up to 30 s) or 5xx. A network
+ * Retries `sendMessage` and `sendDocument` when Telegram answers 429 (after its `retry_after`, up to 30 s) or 5xx. A network
  * error is not retried: the message may have been sent, and a reply must not arrive twice.
  */
 const retryRefusedSends: Transformer = async (prev, method, payload, signal) => {
   for (let attempt = 1; ; attempt++) {
     const result = await prev(method, payload, signal);
     const refused = !result.ok && (result.error_code === 429 || result.error_code >= 500);
-    if (method !== 'sendMessage' || !refused || attempt === SEND_ATTEMPTS) return result;
+    if (!RETRIED_METHODS.has(method) || !refused || attempt === SEND_ATTEMPTS) return result;
     const retryAfter = result.parameters?.retry_after;
     if (retryAfter !== undefined && retryAfter > MAX_RETRY_AFTER_S) return result;
     await sleep(retryAfter === undefined ? RETRY_DELAY_MS * attempt : retryAfter * 1000);
   }
 };
 
-/** Sends a reply, with its buttons, and reports the delivery (R-9 AC2, R-17 AC2). */
-const deliverReply = async (api: Api, chatId: number, reply: TelegramReply): Promise<void> => {
+/** Why a file was not sent, without its path: Telegram's error code, or the file system's. */
+const failureReason = (error: unknown): string | number =>
+  error instanceof GrammyError
+    ? error.error_code
+    : ((error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : 'unknown'));
+
+/**
+ * Sends a reply, with its buttons, and reports the delivery (R-9 AC2, R-17 AC2); then each of its
+ * files as a document, in order (R-29 AC3). The first file Telegram still refuses stops the rest
+ * and sends `filesFailed`, or S-22 without it.
+ */
+const deliverReply = async (
+  api: Api,
+  chatId: number,
+  reply: TelegramReply,
+  logger: TelegramLogger = console,
+): Promise<void> => {
   const sent = await api.sendMessage(chatId, reply.text, keyboard(reply));
   reply.onDelivered?.({
     channelRef: channelRef(sent.message_id),
     deliveredAt: new Date().toISOString(),
   });
+  for (const file of reply.files ?? []) {
+    try {
+      await api.sendDocument(chatId, new InputFile(file.path, file.name));
+    } catch (error) {
+      logger.error('Failed to send a file', { file: file.name, reason: failureReason(error) });
+      await api.sendMessage(chatId, reply.filesFailed ?? failed().text);
+      return;
+    }
+  }
 };
 
 /**
@@ -156,6 +183,76 @@ export const createTelegramDelete =
   };
 
 /**
+ * B82: the `code` of a handler's error that says the daemon refused the input because its turn
+ * never started (the daemon is stopping), so nothing of it ran. Only a text or a receipt
+ * refused so during a crash halt is left for Telegram to hand over again.
+ */
+export const TURN_NOT_STARTED = 'ANOMANDER_TURN_NOT_STARTED';
+
+const isTurnNotStarted = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === TURN_NOT_STARTED;
+
+/**
+ * B84: how long a crash halt waits for the update it is handling to settle before it acknowledges
+ * it: a refusal the halt caused comes well within it, through I/O included, while a turn that
+ * runs is acknowledged once it passed. A refusal later than that gets S-22, and says so.
+ */
+export const HALT_REFUSAL_LIMIT_MS = 250;
+
+/**
+ * B82: what a crash halt knows of a bot: whether it is halted, the update it began to handle
+ * last before that and its handling (B84), whether the daemon refused that one
+ * (`TURN_NOT_STARTED`), the offset it acknowledged once halted, and the stop the halt began.
+ */
+interface HaltState {
+  halted: boolean;
+  started: number | undefined;
+  handling: Promise<void> | undefined;
+  refused: boolean;
+  acknowledged: number | undefined;
+  stopped: Promise<void>;
+}
+const haltStates = new WeakMap<Bot, HaltState>();
+
+/** Resolves once `work` settles or `limitMs` passed, whichever is first; at once without work. */
+const settledWithin = async (work: Promise<void> | undefined, limitMs: number): Promise<void> => {
+  if (work === undefined) return;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, limitMs);
+  });
+  try {
+    await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** Out of a handler while halted: the daemon did not take the update, so it is left for later. */
+class NotTaken extends Error {}
+
+/**
+ * B82: stops polling as a crash does. Like `bot.stop()`, it acknowledges every update the bot
+ * began to handle, the one still running included, so nothing that ran comes again; unlike it,
+ * a text or a receipt the daemon refused with `TURN_NOT_STARTED` gets no reply and is not
+ * acknowledged, nor is an update read after the halt, so Telegram hands them over again once the
+ * daemon is back. A button press keeps `bot.stop()`'s answer: Telegram rejects an old press.
+ * B84: halted in the call itself, so a refusal given in the same tick is read as the halt's; the
+ * acknowledgement waits for the update being handled at most `HALT_REFUSAL_LIMIT_MS`.
+ */
+export const haltTelegramBot = (bot: Bot): Promise<void> => {
+  const state = haltStates.get(bot);
+  if (state === undefined) return bot.stop();
+  if (!state.halted) {
+    state.halted = true;
+    state.stopped = bot.stop();
+  }
+  return state.stopped;
+};
+
+/**
  * Whether polling stopped because Telegram answered `409 Conflict`: another process, such as a
  * Docker install, reads the same bot (DK-2 AC2).
  */
@@ -169,6 +266,43 @@ export const createTelegramBot = (options: TelegramBotOptions): Bot => {
     options.apiRoot === undefined ? {} : { client: { apiRoot: options.apiRoot } },
   );
   bot.api.config.use(retryRefusedSends);
+  const halt: HaltState = {
+    halted: false,
+    started: undefined,
+    handling: undefined,
+    refused: false,
+    acknowledged: undefined,
+    stopped: Promise.resolve(),
+  };
+  haltStates.set(bot, halt);
+  // B82: once halted, the `getUpdates` `bot.stop()` sends to acknowledge what it read covers what
+  // began to be handled, never one the daemon refused. B84: it waits for the update being handled
+  // to settle, refused or not, at most `HALT_REFUSAL_LIMIT_MS`, whatever microtasks, timers or I/O
+  // its refusal crosses.
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    if (!halt.halted || method !== 'getUpdates') return prev(method, payload, signal);
+    await settledWithin(halt.handling, HALT_REFUSAL_LIMIT_MS);
+    const offset = (halt.started ?? 0) + (halt.refused ? 0 : 1);
+    halt.acknowledged = offset;
+    return prev(method, { ...payload, offset }, signal);
+  });
+  /**
+   * B82: whether the daemon's `error` about update `updateId` leaves it for after the restart:
+   * a refusal of a turn that never started, during a crash halt, before it was acknowledged.
+   */
+  const leftForLater = (updateId: number | undefined, error: unknown): boolean => {
+    if (updateId === undefined || !halt.halted || !isTurnNotStarted(error)) return false;
+    if (halt.acknowledged !== undefined && updateId < halt.acknowledged) {
+      // B84: refused later than `HALT_REFUSAL_LIMIT_MS`: Telegram will not hand it over again.
+      logger.warn(
+        'A Telegram update the daemon refused was already acknowledged: it gets the failure reply',
+        { updateId },
+      );
+      return false;
+    }
+    if (updateId === halt.started) halt.refused = true;
+    return true;
+  };
   const fileRoot = `${options.apiRoot ?? TELEGRAM_API_ROOT}/file/bot${options.token}`;
 
   /** Downloads a file on demand, through the same Bot API server (the fake one in tests). */
@@ -180,13 +314,16 @@ export const createTelegramBot = (options: TelegramBotOptions): Bot => {
     return new Uint8Array(await response.arrayBuffer());
   };
 
-  const deliver = (chatId: number, reply: TelegramReply) => deliverReply(bot.api, chatId, reply);
+  const deliver = (chatId: number, reply: TelegramReply) =>
+    deliverReply(bot.api, chatId, reply, logger);
 
-  const handleReceipt = async (chatId: number, receipt: PrincipalReceipt) => {
+  /** `updateId`: the update it came in; an album's has none, its updates were handled. */
+  const handleReceipt = async (chatId: number, receipt: PrincipalReceipt, updateId?: number) => {
     let reply: Reply | null;
     try {
       reply = await onReceipt(receipt);
     } catch (error) {
+      if (leftForLater(updateId, error)) throw new NotTaken('left for after the restart');
       logger.error('The daemon failed to handle a receipt', {
         channelRef: receipt.channelRef,
         error,
@@ -229,6 +366,29 @@ export const createTelegramBot = (options: TelegramBotOptions): Bot => {
     ctx.chat.id === principalChatId &&
     ctx.from?.id === principalChatId;
 
+  // B82: before anything else. An update read once halted is not handled at all: it is left for
+  // after the restart. One that begins before is counted, so the halt acknowledges it.
+  bot.use(async (ctx, next) => {
+    if (halt.halted) return;
+    halt.started = ctx.update.update_id;
+    halt.refused = false;
+    const handling = (async () => {
+      try {
+        await next();
+      } catch (error) {
+        if (!(error instanceof NotTaken)) throw error;
+        logger.info('Left a Telegram update for after the restart', {
+          updateId: ctx.update.update_id,
+        });
+      }
+    })();
+    halt.handling = handling.then(
+      () => {},
+      () => {},
+    );
+    await handling;
+  });
+
   // R-1: before anything else, for every update kind.
   bot.use(async (ctx, next) => {
     if (isPrincipal(ctx)) return next();
@@ -262,12 +422,16 @@ export const createTelegramBot = (options: TelegramBotOptions): Bot => {
         collectAlbum(ctx.chat.id, message, message.media_group_id, image);
         return;
       }
-      await handleReceipt(ctx.chat.id, {
-        images: [image],
-        caption: message.caption ?? null,
-        channelRef: channelRef(message.message_id),
-        receivedAt: receivedAt(message),
-      });
+      await handleReceipt(
+        ctx.chat.id,
+        {
+          images: [image],
+          caption: message.caption ?? null,
+          channelRef: channelRef(message.message_id),
+          receivedAt: receivedAt(message),
+        },
+        ctx.update.update_id,
+      );
       return;
     }
 
@@ -282,6 +446,8 @@ export const createTelegramBot = (options: TelegramBotOptions): Bot => {
         ...(replyTo === undefined ? {} : { replyTo: channelRef(replyTo) }),
       });
     } catch (error) {
+      if (leftForLater(ctx.update.update_id, error))
+        throw new NotTaken('left for after the restart');
       logger.error('The daemon failed to handle a text', {
         channelRef: channelRef(message.message_id),
         error,

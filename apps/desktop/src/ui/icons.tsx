@@ -73,9 +73,50 @@ export const KeyIcon = () => (
   </Icon>
 );
 
+/** DK-18: a bookmark, for what ANOMANDER keeps about the principal. */
+export const MemoryIcon = () => (
+  <Icon>
+    <path d="M4.5 2.25h7a.75.75 0 0 1 .75.75v10.75L8 11l-4.25 2.75V3a.75.75 0 0 1 .75-.75z" />
+  </Icon>
+);
+
+/** DK-17: a receipt, for the expenses. */
+export const ReceiptIcon = () => (
+  <Icon>
+    <path d="M3.75 2.25h8.5v11.5l-2.125-1.25L8 13.75l-2.125-1.25-2.125 1.25zM6 5.5h4M6 8.25h4" />
+  </Icon>
+);
+
+export const ChevronLeftIcon = () => (
+  <Icon>
+    <path d="M10 3.5 5.5 8l4.5 4.5" />
+  </Icon>
+);
+
+export const ChevronRightIcon = () => (
+  <Icon>
+    <path d="m6 3.5 4.5 4.5L6 12.5" />
+  </Icon>
+);
+
 export const FileIcon = () => (
   <Icon>
     <path d="M9 2.25H5A1.25 1.25 0 0 0 3.75 3.5v9A1.25 1.25 0 0 0 5 13.75h6a1.25 1.25 0 0 0 1.25-1.25v-7zM9 2.25V5.5h3.25" />
+  </Icon>
+);
+
+/** DK-21: copies a message. */
+export const CopyIcon = () => (
+  <Icon>
+    <rect x="5.25" y="5.25" width="8" height="8" rx="1.25" />
+    <path d="M10.75 5.25V4A1.25 1.25 0 0 0 9.5 2.75H4A1.25 1.25 0 0 0 2.75 4v5.5A1.25 1.25 0 0 0 4 10.75h1.25" />
+  </Icon>
+);
+
+/** DK-21: a message was copied. */
+export const CheckIcon = () => (
+  <Icon>
+    <path d="M3.25 8.5 6.5 11.75l6.25-7.5" />
   </Icon>
 );
 

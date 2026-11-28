@@ -4,11 +4,11 @@
 
 A personal assistant that understands your world, knows what is true, knows what it may do, and carries a matter to a verifiable result.
 
-> Status: version 0.1.0, run from source (no packaged download). Milestones M0 to M6 of the [PRD](PRD.md) roadmap (§17) are built: see [What works today](#what-works-today) and the [CHANGELOG](CHANGELOG.md). The design is in [`docs/`](docs).
+> Status: version 0.1.0. The app is a [download](#download) from GitHub Releases, unsigned, or built from source. Milestones M0 to M6 of the [PRD](PRD.md) roadmap (§17) are built: see [What works today](#what-works-today) and the [CHANGELOG](CHANGELOG.md). The design is in [`docs/`](docs).
 
-The app speaks English, or Spanish on a computer whose language is Spanish. It runs on macOS and, without a look at the screen or tasks on the computer for now, on Windows. Telegram replies follow `ANOMANDER_LOCALE` (`es` by default for Docker, `en` for English; the Mac app sets it from the system's language), see PRD §12.
+The app speaks English, or Spanish on a computer whose language is Spanish. It runs on macOS and, without a look at the screen or tasks on the computer for now, on Windows. Telegram replies follow `ANOMANDER_LOCALE` (`es` by default for Docker, `en` for English; the Mac app sets it from the system's language), see PRD §12. Amounts are in `ANOMANDER_CURRENCY` (`EUR` by default); stored expenses keep their own currency.
 
-To run your own, see [Getting started](#getting-started) (Docker and Telegram), [Run the Mac app](#run-the-mac-app) or [Run the app on Windows](#run-the-app-on-windows).
+To run your own, [download the app](#download), or see [Getting started](#getting-started) (Docker and Telegram), [Run the Mac app](#run-the-mac-app) or [Run the app on Windows](#run-the-app-on-windows) to build it.
 
 <!-- screenshot: TODO -->
 
@@ -16,7 +16,7 @@ To run your own, see [Getting started](#getting-started) (Docker and Telegram), 
 
 | Where | What works | Spec |
 | --- | --- | --- |
-| Telegram | Text and receipt expenses, decisions with buttons, corrections, conversation memory, the weekly summary and the morning digest (both off until you ask for them), policies, categories, reminders and tasks, model login (`/login`), the setup guide (`/start`) and tasks with connections | [PRD](PRD.md) M0 to M5f; DK-11 for connections |
+| Telegram | Text and receipt expenses, questions on what you spent ("¿cuánto llevo este mes?"), decisions with buttons, corrections, conversation memory, the weekly summary and the morning digest (both off until you ask for them), policies, categories, reminders and tasks, model login (`/login`), the setup guide (`/start`), tasks with connections and an export of your ledger as CSV and JSON files (`/exportar`) | [PRD](PRD.md) M0 to M5f; DK-11 for connections |
 | Read API | A token-guarded, GET-only HTTP API over the views `gastos`, `lineas_de_compra` and `pendientes_de_confirmar`, off unless `ANOMANDER_API_TOKEN` is set | [`docs/read-access-prd.md`](docs/read-access-prd.md) (M5b) |
 | Mac app | Everything below, with the same daemon, rules and ledger as Telegram | [`docs/desktop-prd.md`](docs/desktop-prd.md) (M6) |
 
@@ -29,16 +29,20 @@ The Mac app:
 | No mode buttons | You just write. From your words the daemon decides whether to look at the screen, act on the computer or use your connections, and says which | DK-13 |
 | A look at the screen | Captures the screen and answers about it. The capture is never stored | DK-9 |
 | Tasks on the computer | One step at a time, at most 12. A routine step runs; a step of care (Enter, Space, Spotlight, the app switcher, a click on a send, pay or delete control, every fifth step) waits for "Permitir" | DK-10 |
-| Connections | MCP servers from `mcp.json` or the Conexiones screen: one "Conectar" for Notion, Linear and Atlassian, or any server by hand under "Avanzado", with OAuth for servers reached by URL. A tool marked read-only runs; any other call waits for "Permitir" | DK-11 |
-| Web search | The "Búsqueda web" card in Conexiones adds `pi-web-access` (pinned). "Búscame dónde comprar…" then searches the web instead of using the computer; with no key, searches go to Exa. Reading a page asks first | DK-11 AC11, DK-13 AC5 |
+| Connections | MCP servers from `mcp.json` or the Conexiones screen: one "Conectar" for Notion, Linear and Atlassian, or any server by hand under "Avanzado", with OAuth for servers reached by URL. A tool marked read-only runs; any other call waits for "Permitir", shown in a plain line above its exact arguments, or "Permitir siempre" for that tool of that server, listed in Conexiones with "Quitar" | DK-11, DK-24 |
+| Web search | Checked on the first setup, or the "Búsqueda web" card in Conexiones, adds `pi-web-access` (pinned, with its dependencies, in `pnpm-lock.yaml`). "Búscame dónde comprar…" then searches the web instead of using the computer; with no key, searches go to Exa. Reading a page asks first | DK-11 AC11, AC13, DK-13 AC5 |
 | Memories and history | Looks and computer tasks know what you told it about yourself. A local history of what it did answers "¿qué hiciste ayer?" and is erased on request | DK-14 |
+| Memoria | A screen with what it remembers about you, each marked "Me lo dijiste" or "Lo deduje", and what it did, each with "Olvidar" | DK-18 |
+| The conversation | Kept in the local database, Telegram included, for 90 days: the chat shows it again after you quit the app, and ANOMANDER picks up the last half hour after a restart. It is stored only on your machine (the last turns go to the model provider with each message, as below); "Borrar conversación" or a confirmed "olvida" erases it; forgetting one item in Memoria erases only the messages that mention it | DK-16 |
 | Subscription login | Connect ChatGPT or Kimi Code from the Suscripciones screen | DK-15 |
+| Expenses | The Gastos screen shows a month's expenses, read only, with their total and how ANOMANDER knows each one ("Me lo dijiste", "Deducido"); pending ones are counted apart | DK-17 |
 | A ledger from Docker | Imports a ledger copied out of a Docker install into the app's empty one | DK-12 |
 
 Not built yet:
 
-- A signed app to download. You build it yourself from this repository; a packaged, notarized app is not planned for now.
+- A signed app. The [download](#download) is unsigned, so the system asks before it opens the first time; signing, notarization and automatic updates are not planned for now.
 - Reminders and summaries in the Mac app without Telegram: they wait until a bot is set up.
+- The export in the Mac app: `/exportar` there says to ask for it in Telegram.
 - Google Calendar and Drive connectors.
 
 ## Vision
@@ -123,9 +127,29 @@ The front doors only send messages and show answers. The processor never writes:
 ANOMANDER is an open-source project in a public repository, released under the [MIT License](LICENSE). That adds four rules to the design:
 
 1. **One principal per installation.** Anyone can deploy their own ANOMANDER; it is not a multi-user service.
-2. **Nothing personal in the repository.** Expenses, categories, policies and permissions live in the local database; tokens and keys live in a `.env` file that is never committed.
+2. **Nothing personal in the repository.** Expenses, categories, policies, permissions and the conversation live in the local database; tokens and keys live in a `.env` file that is never committed.
 3. **Providers are chosen at install time.** Whoever runs it picks their model (API, subscription or local) and their front door; the core assumes none.
 4. **The ontology is public.** These documents are the specification: every contribution must respect it, and any app can be built on top of it.
+
+## What leaves your machine
+
+Your data stays on the machine that runs ANOMANDER, except for what goes to these places:
+
+| Where it goes | What goes there |
+| --- | --- |
+| The model provider you chose | What you write, the last turns of the conversation (at most 10, from the last 30 minutes), your memories, the recent history of what ANOMANDER did, the tools of your connections, receipt photos, and the screen capture of a look at the screen or of a task on the computer |
+| Telegram, if you set up a bot | Your messages and receipt photos to the bot, and its replies and reminders |
+| Exa (exa.ai), if web search is on | What ANOMANDER searches for, with no account. Another search engine or a proxy asks first; pages are read from your machine, after "Permitir" |
+| The servers you connect (Notion, Linear, Atlassian or your own) | The calls ANOMANDER makes to their tools. A tool marked read-only, or one you allowed with "Permitir siempre", runs without asking; any other call waits for "Permitir" |
+| Apps holding your read API token | The views `gastos`, `lineas_de_compra` and `pendientes_de_confirmar`. Off unless `ANOMANDER_API_TOKEN` is set; an address off the machine also needs `ANOMANDER_API_ALLOW_PLAIN_HTTP=1` |
+
+What stays local:
+
+- The data folder: the SQLite database (expenses, categories, policies, memories, the conversation for 90 days and the history of what ANOMANDER did) and the receipt photos, readable by their owner only.
+- Secrets: in the macOS Keychain or the Windows Credential Manager for the app, in `.env` and the login file at `ANOMANDER_AUTH_PATH` for Docker.
+- Screen captures and receipt images in the conversation are never stored: a receipt is kept as its `[foto de ticket]` line. "Borrar conversación", a confirmed "olvida" and the 90-day retention erase the conversation for real.
+
+See [PRD](PRD.md) §16 for the full rules.
 
 ## Getting started
 
@@ -164,9 +188,40 @@ Good to know:
 | Something does not answer | `docker compose logs --tail 30 daemon`. Logs never contain your messages, tokens or keys. |
 | You want to look at your data | The database lives in the Docker volume `anomander-data`. Copy it into the git-ignored `data/` folder with `docker compose cp daemon:/app/data/anomander.db ./data/anomander-copy.db`, so the copy can never be committed. |
 
+## Download
+
+Each release on [GitHub Releases](https://github.com/Sitray/anomander/releases) has the app with everything it needs, the daemon and the Node that runs it included: no checkout, Node or pnpm on your computer.
+
+| File | For |
+| --- | --- |
+| `ANOMANDER-<version>-macos-arm64.zip` | A Mac with Apple silicon (M1 or later) |
+| `ANOMANDER_<version>_x64-setup.exe` | Windows 10 or 11, 64-bit |
+
+Each file has a `.sha256` beside it: `shasum -a 256 -c ANOMANDER-<version>-macos-arm64.zip.sha256` on the Mac checks the download. As with a build of your own, stop a Docker install first: two daemons on one bot fail (DK-2 AC2).
+
+The builds are not signed by Apple or Microsoft (no paid certificate), so the system asks before it opens them the first time:
+
+- **macOS.** Unzip it, move `ANOMANDER.app` to Applications and open it. macOS says it cannot verify it and does not open it: close the message. Then open Ajustes del Sistema → Privacidad y seguridad, scroll to "Seguridad", press "Abrir igualmente" beside the line about ANOMANDER, and confirm with your password. From then on it opens as any app.
+- **Windows.** Run the installer. SmartScreen says it protected your PC: choose "Más información" → "Ejecutar de todas formas".
+
+Then set it up as in [Run the Mac app](#run-the-mac-app), step 4 (and step 5 on a Mac).
+
+Updating: quit ANOMANDER, then replace the app in Applications with the new one, or run the new installer. Your data, setup and secrets stay. On the Mac, each version has a new ad hoc signature, so macOS asks again for your login keychain password the first time the new version reads each stored secret ("Permitir siempre" stops it asking until the next update). It may also ask again for Screen Recording and Accessibility: if a look at the screen or a task on the computer says it lacks the permission while its switch is on, turn the switch off and on again in Ajustes del Sistema → Privacidad y seguridad.
+
+### Cutting a release
+
+For the maintainer. The Mac app is built on a Mac with Apple silicon, the Windows installer by GitHub Actions (`.github/workflows/release.yml`), and both go to the same draft release.
+
+1. **Version.** Set the new version in `apps/desktop/src-tauri/tauri.conf.json` (the version the app and the file names show), `apps/desktop/package.json` and `apps/desktop/src-tauri/Cargo.toml` (and `Cargo.lock`, which `cargo check` updates), move the CHANGELOG's "Unreleased" under it, and merge to `main`.
+2. **Tag.** `git tag -a vX.Y.Z -m vX.Y.Z` on that commit, then `git push origin vX.Y.Z`. The push starts the Release workflow, which creates the draft release and adds `ANOMANDER_X.Y.Z_x64-setup.exe` with its SHA-256 (about 20 minutes).
+3. **Mac.** `scripts/release.sh vX.Y.Z`, with `gh` logged in. It checks that the tag is on origin and matches the version, builds from a clean worktree of the tag, signs the app ad hoc, and uploads `ANOMANDER-X.Y.Z-macos-arm64.zip` and its SHA-256 to the draft. `--dry-run` does everything but the upload; `--check` only checks the tag.
+4. **Publish.** When the draft has the four files, publish it: "Edit" → "Publish release" on GitHub, or `gh release edit vX.Y.Z --draft=false`.
+
+If the workflow cannot run (Actions minutes, see [`ci.yml`](.github/workflows/ci.yml)), build the installer on a Windows PC from the tag with the workflow's steps (`pnpm install --frozen-lockfile`, `node scripts/stage-daemon.mjs win32-x64`, `pnpm --dir apps/desktop tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json`) and add it with `gh release upload vX.Y.Z <installer> <installer>.sha256`.
+
 ## Run the Mac app
 
-There is no download yet: you build the app from this repository, on your Mac. It starts the same daemon as Docker, so stop a Docker install first: two daemons on one bot fail (DK-2 AC2).
+To build the app yourself instead of [downloading it](#download), from this repository, on your Mac. It starts the same daemon as Docker, so stop a Docker install first: two daemons on one bot fail (DK-2 AC2).
 
 You need:
 
@@ -174,9 +229,9 @@ You need:
 | --- | --- |
 | macOS | The app uses the Keychain, the menu bar and the notch. For Windows, see [Run the app on Windows](#run-the-app-on-windows); there is no Linux app |
 | Node 24 and pnpm | The app runs the daemon with the first `node` on `PATH` (plus `/opt/homebrew/bin` and `/usr/local/bin`) |
-| Rust 1.85 or later and the Xcode Command Line Tools | To build the Tauri shell |
+| Rust 1.90 or later and the Xcode Command Line Tools | To build the Tauri shell |
 | A code-signing identity | macOS ties each Keychain entry to the app's signature. An unsigned build gets a new one each time, so after every rebuild macOS asks for your login keychain password |
-| A Telegram bot and your user ID | The app does not start without them today ([Getting started](#getting-started), steps 1 and 2) |
+| A Telegram bot and your user ID, if you want | Only to talk to ANOMANDER over Telegram too ([Getting started](#getting-started), steps 1 and 2). Without them the app's chat works on its own |
 | A model | An API key, or a ChatGPT or Kimi Code subscription |
 
 Steps:
@@ -188,7 +243,7 @@ Steps:
    APPLE_SIGNING_IDENTITY="<identity name or hash>" pnpm --dir apps/desktop tauri build --debug
    ```
    The app is `apps/desktop/src-tauri/target/debug/bundle/macos/ANOMANDER.app`.
-4. **Set it up.** Open the app and fill in the setup screen: the models and a key, or connect a subscription from Suscripciones. Telegram is optional: add the bot token and your Telegram ID to talk to ANOMANDER there too, or leave both empty to use the app's chat alone.
+4. **Set it up.** Open the app and fill in the setup screen: choose the model's provider (a model is suggested for it) and paste its key, or connect a subscription from Suscripciones; "Probar" checks the saved model with one real call. Telegram is optional: add the bot token and your Telegram ID to talk to ANOMANDER there too, or leave both empty to use the app's chat alone. "Búsqueda web" comes checked: leave it so to let ANOMANDER search the internet (the note beside it says what leaves the Mac), or uncheck it and add it later from Conexiones.
 5. **Allow it.** In System Settings › Privacy & Security, turn ANOMANDER on under Screen Recording (for a look at the screen) and Accessibility (for tasks on the computer). Until then the app says how and does nothing.
 
 Good to know:
@@ -197,11 +252,12 @@ Good to know:
 | --- | --- |
 | You moved or deleted this checkout | Build again. The app runs the daemon from `packages/daemon/src/main.ts` of the checkout it was built in |
 | You want to work on the window | `pnpm --dir apps/desktop tauri dev`, or the window alone in a browser. See [`apps/desktop/README.md`](apps/desktop/README.md) |
+| You want the chat from any app | Cmd+Shift+Space opens it, and hides it again when it is in front (Ctrl+Shift+Space on Windows). Cmd+, opens the setup (Ctrl+, on Windows). If another app holds the hotkey, ANOMANDER works without it |
 | macOS asks for the keychain password once | Entries stored by an unsigned build ask once. [`apps/desktop/README.md`](apps/desktop/README.md#signing-the-build) says how to clear them |
 
 ## Run the app on Windows
 
-The same app, built from this repository on your Windows PC, with the chat, the setup, connections, subscription login and Telegram. A look at the screen and tasks on the computer are macOS-only for now: on Windows the app answers them with its macOS permission message. As on the Mac, stop a Docker install first (DK-2 AC2).
+The same app, built from this repository on your Windows PC, with the chat, the setup, connections, subscription login and Telegram. A look at the screen and tasks on the computer are macOS-only for now: on Windows the app says they are not on Windows yet, and its text speaks of the Credential Manager and "este equipo", never of macOS (DK-20). As on the Mac, stop a Docker install first (DK-2 AC2).
 
 You need:
 
@@ -209,7 +265,7 @@ You need:
 | --- | --- |
 | Windows 10 or 11, 64-bit, with the WebView2 runtime | The window is drawn by WebView2. Windows 11 has it; on Windows 10 the installer fetches it |
 | Node 24 and pnpm | The app runs the daemon with the first `node.exe` on `PATH` |
-| Rust 1.85 or later with the MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`) and the Visual Studio Build Tools with "Desktop development with C++" | To build the Tauri shell |
+| Rust 1.90 or later with the MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`) and the Visual Studio Build Tools with "Desktop development with C++" | To build the Tauri shell |
 | A model | An API key, or a ChatGPT or Kimi Code subscription |
 
 Steps, in a terminal (PowerShell or Git Bash):

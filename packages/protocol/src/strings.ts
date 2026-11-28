@@ -3,10 +3,19 @@
 // the language chosen with `setLocale` at the moment it is read; until then, Spanish.
 
 import { getLocale, type Locale, perLocale } from './locale.ts';
+import { type Amount, getCurrency, isZero, sumByCurrency } from './money.ts';
 
-const amountFormats: Record<Locale, Intl.NumberFormat> = {
-  es: new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }),
-  en: new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR' }),
+const amountTags: Record<Locale, string> = { es: 'es-ES', en: 'en-GB' };
+const amountFormats = new Map<string, Intl.NumberFormat>();
+/** `cents` in `currency`, in the language of the moment: `12,30 US$`, or `US$12.30` in English. */
+const inCurrency = (cents: number, currency: string): string => {
+  const key = `${getLocale()} ${currency}`;
+  let format = amountFormats.get(key);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(amountTags[getLocale()], { style: 'currency', currency });
+    amountFormats.set(key, format);
+  }
+  return format.format(cents / 100);
 };
 const dateOptions: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', timeZone: 'UTC' };
 const dateFormats: Record<Locale, Intl.DateTimeFormat> = {
@@ -14,9 +23,23 @@ const dateFormats: Record<Locale, Intl.DateTimeFormat> = {
   en: new Intl.DateTimeFormat('en-GB', dateOptions),
 };
 
-/** `2340` → `23,40 €`, or `€23.40` in English. */
-export const formatAmount = (cents: number): string =>
-  amountFormats[getLocale()].format(cents / 100);
+/**
+ * DK-20: the daemon runs on Windows. Read each time, from the process that speaks: a page has no
+ * `process` and is taken for macOS (the window has its own text for Windows).
+ */
+const onWindows = (): boolean => typeof process !== 'undefined' && process.platform === 'win32';
+
+/**
+ * `2340` → `23,40 €`, or `€23.40` in English: bare cents are in the principal's currency, an
+ * amount in its own, and a sum per currency is said currency by currency (`45,20 € y 12,00 US$`),
+ * never added up. An empty sum is zero in the principal's currency.
+ */
+export const formatAmount = (amount: Amount): string => {
+  if (typeof amount === 'number') return inCurrency(amount, getCurrency());
+  if ('cents' in amount) return inCurrency(amount.cents, amount.currency);
+  if (amount.length === 0) return inCurrency(0, getCurrency());
+  return joined(sumByCurrency(amount).map(({ cents, currency }) => inCurrency(cents, currency)));
+};
 
 /** `2026-10-29` → `29 de octubre`, or `29 October` in English. */
 export const formatDate = (isoDate: string): string =>
@@ -164,20 +187,71 @@ const pendingLines = (header: string, items: readonly PendingItem[]): string =>
     items.map(({ text, when }) => (when === null ? `· ${text}` : `· ${text} (${when})`)),
   );
 
+/** What code computed for a free query on the expenses (R-30), for S-90 to S-94. */
+export interface ExpenseQueryAnswer {
+  /** The period, `YYYY-MM-DD`, both included. */
+  from: string;
+  to: string;
+  /** Today in `TZ`: a period outside its year, or across two years, names its years. */
+  today: string;
+  /** The category asked about, as stored; `null` when none. */
+  category: string | null;
+  /** The merchant asked about, as the principal wrote it; `null` when none. */
+  merchant: string | null;
+  /** The sum of the current expenses, per currency. */
+  total: Amount;
+  /** How many current expenses the total sums. */
+  count: number;
+  /** `{desglose}`, already in its order; a `null` name is `Sin clasificar`. */
+  breakdown: readonly { name: string | null; cents: Amount }[];
+  /** What the breakdown leaves out, listed last as `Otros`; zero when nothing is. */
+  others: Amount;
+  /** The expenses of the period pending confirmation, never in `total`. */
+  pending: number;
+}
+
+/** `{desglose}` of S-90 and S-91: `{Nombre} {importe}` joined by ` · `, as S-9, then the rest. */
+const queryBreakdown = ({ breakdown, others }: ExpenseQueryAnswer, othersLabel: string): string =>
+  [...breakdown, ...(isZero(others) ? [] : [{ name: othersLabel, cents: others }])]
+    .map(({ name, cents }) => `${capitalized(name ?? uncategorized())} ${formatAmount(cents)}`)
+    .join(' · ');
+
+const datedOptions: Intl.DateTimeFormatOptions = { ...dateOptions, year: 'numeric' };
+const datedFormats: Record<Locale, Intl.DateTimeFormat> = {
+  es: new Intl.DateTimeFormat('es-ES', datedOptions),
+  en: new Intl.DateTimeFormat('en-GB', datedOptions),
+};
+
+/**
+ * The days of `{periodo}` (S-90 to S-93): `1 de noviembre`, or `1 de noviembre de 2025` when the
+ * period is not within today's year.
+ */
+const queryDays = ({ from, to, today }: ExpenseQueryAnswer): [string, string] => {
+  const year = today.slice(0, 4);
+  const thisYear = from.slice(0, 4) === year && to.slice(0, 4) === year;
+  const format = (date: string) =>
+    thisYear ? formatDate(date) : datedFormats[getLocale()].format(new Date(`${date}T00:00:00Z`));
+  return [format(from), format(to)];
+};
+
+/** `{filtro}` of S-91 and S-93: `supermercado`, `mercadona` or `mercadona (supermercado)`. */
+const queryFilter = ({ category, merchant }: ExpenseQueryAnswer): string | null =>
+  merchant === null ? category : category === null ? merchant : `${merchant} (${category})`;
+
 const es = {
-  registered: (total: number, merchant: string, categoryName: string | null) =>
+  registered: (total: Amount, merchant: string, categoryName: string | null) =>
     `Apuntado: ${formatAmount(total)} en ${merchant} (${category(categoryName)}).`,
-  registeredNoMerchant: (total: number, categoryName: string | null) =>
+  registeredNoMerchant: (total: Amount, categoryName: string | null) =>
     `Apuntado: ${formatAmount(total)} (${category(categoryName)}).`,
-  linesMismatch: (sum: number, total: number) =>
+  linesMismatch: (sum: Amount, total: Amount) =>
     `No cuadra: las líneas suman ${formatAmount(sum)} y el total dice ${formatAmount(total)}. ¿Qué hago?`,
-  duplicate: (total: number, merchant: string, date: string) =>
+  duplicate: (total: Amount, merchant: string, date: string) =>
     `Parece repetido: ya apunté ${formatAmount(total)} en ${merchant} el ${formatDate(date)}. ¿Lo apunto otra vez?`,
   unreadableReceipt: () => 'No he podido leer el ticket. ¿Me escribes el total y el comercio?',
-  confirmCategory: (total: number, merchant: string, date: string, categoryName: string | null) =>
+  confirmCategory: (total: Amount, merchant: string, date: string, categoryName: string | null) =>
     `${formatAmount(total)} en ${merchant}, el ${formatDate(date)}. Lo clasificaría como ${category(categoryName)}. ¿Lo apunto?`,
   askCorrection: () => '¿Qué cambio? Escríbelo, por ejemplo: total 28,40',
-  corrected: (total: number, merchant: string, categoryName: string | null) =>
+  corrected: (total: Amount, merchant: string, categoryName: string | null) =>
     `Corregido: ${formatAmount(total)} en ${merchant} (${category(categoryName)}).`,
   /**
    * S-9, with `categories` already in the order of R-10 AC4; `Sin clasificar` is always last.
@@ -186,9 +260,9 @@ const es = {
   weeklySummary: (
     start: string,
     end: string,
-    total: number,
-    categories: readonly { name: string; cents: number }[],
-    uncategorizedCents: number,
+    total: Amount,
+    categories: readonly { name: string; cents: Amount }[],
+    uncategorizedCents: Amount,
     pending: number,
   ) => {
     const breakdown = [...categories, { name: uncategorized(), cents: uncategorizedCents }]
@@ -216,8 +290,27 @@ const es = {
     `La fecha ${formatDate(date)} es posterior a hoy. ¿Me dices cuándo fue el gasto?`,
   processingFailed: () =>
     'Algo ha fallado y no he podido procesar tu mensaje. ¿Me lo vuelves a enviar en un rato?',
-  discarded: (total: number, merchant: string) =>
+  discarded: (total: Amount, merchant: string) =>
     `Descartado: no he apuntado ${formatAmount(total)} en ${merchant}.`,
+  /** S-100: "Deshacer" took a typed expense out of the ledger (R-7 AC5). */
+  undone: (total: Amount, merchant: string) =>
+    `Deshecho: he quitado ${formatAmount(total)} en ${merchant} de tus gastos.`,
+  /** S-101: S-100 when the expense has no merchant. */
+  undoneNoMerchant: (total: Amount) => `Deshecho: he quitado ${formatAmount(total)} de tus gastos.`,
+  /** S-105: "Deshacer" under a correction put the expense back as it was before it (R-7 AC9). */
+  restored: (total: Amount, merchant: string, categoryName: string | null) =>
+    `Deshecho: vuelve a ser ${formatAmount(total)} en ${merchant} (${category(categoryName)}).`,
+  /** S-106: S-105 when the expense has no merchant. */
+  restoredNoMerchant: (total: Amount, categoryName: string | null) =>
+    `Deshecho: vuelve a ser ${formatAmount(total)} (${category(categoryName)}).`,
+  /** S-102: S-8 when the expense, a receipt's or a text's, has no merchant (R-7 AC2). */
+  correctedNoMerchant: (total: Amount, categoryName: string | null) =>
+    `Corregido: ${formatAmount(total)} (${category(categoryName)}).`,
+  /** S-103: a typed correction that does not say which expense (R-7 AC7). */
+  whichExpense: () =>
+    `¿Qué gasto corrijo? Dímelo con su importe, por ejemplo: el de ${formatAmount(2340)}.`,
+  /** S-104: a typed correction with no recent expense to correct (R-7 AC7). */
+  nothingToCorrect: () => 'No encuentro un gasto reciente que corregir.',
   receiptKept: (lastDay: string) =>
     `Vale, lo guardo hasta poder leerlo, como mucho hasta el ${formatDate(lastDay)}.`,
   receiptNotKept: () => 'Vale, si no consigo leerlo antes, lo borro en una hora.',
@@ -235,11 +328,16 @@ const es = {
   computerFailed: () => 'No he sabido qué hacer en tu ordenador. ¿Me lo pides de otra forma?',
   /**
    * DK-11: the call a task with connections wants to make, said by code. `args` is the exact
-   * JSON of its arguments.
+   * JSON of its arguments. DK-24 AC4 (S-181, S-182): `summary` is the same arguments in one
+   * plain line above it, cut short; `null` when the call carries none.
    */
-  connectionCall: (tool: string, server: string, args: string) =>
-    `Quiero usar «${tool}» de «${server}» con:\n${args}`,
+  connectionCall: (tool: string, server: string, summary: string | null, args: string) =>
+    summary === null
+      ? `Quiero usar «${tool}» de «${server}», sin datos.\n${args}`
+      : `Quiero usar «${tool}» de «${server}» con: ${summary}\n${args}`,
   connectionAllow: () => 'Permitir',
+  /** DK-24 AC1 (S-180): the same tool of the same server runs without asking from now on. */
+  connectionAllowAlways: () => 'Permitir siempre',
   connectionRefuse: () => 'Detener',
   connectionStopped: () => 'Detenido. No he hecho nada más.',
   connectionGone: () => 'Esa petición ya no está pendiente.',
@@ -249,7 +347,11 @@ const es = {
   routedScreen: () => 'Miro tu pantalla.',
   routedComputer: () => 'Me pongo con ello en tu ordenador.',
   routedConnect: () => 'Lo miro en tus conexiones.',
-  routeInApp: () => 'Eso solo puedo hacerlo desde la app de ANOMANDER en tu Mac.',
+  // DK-20: a look and a task on the computer are macOS's for now.
+  routeInApp: (): string =>
+    onWindows()
+      ? 'Eso todavía no puedo hacerlo en Windows.'
+      : 'Eso solo puedo hacerlo desde la app de ANOMANDER en tu Mac.',
   /** T17: a lookup on the internet with no connection that searches; never the computer. */
   webSearchMissing: () =>
     'Para buscar en internet necesito la conexión de búsqueda web. Añádela en Conexiones, en la app de ANOMANDER, y vuelve a pedírmelo.',
@@ -293,14 +395,20 @@ const es = {
     ),
   forgotten: () => 'Hecho, lo he olvidado.',
   notForgotten: () => 'Vale, no olvido nada.',
+  /** S-200 (B55): "No" after a "Sí" that failed once it had forgotten part of it. */
+  notForgottenAfterPart: () =>
+    'Vale, no olvido nada más, pero parte ya estaba olvidado y no puedo recuperarlo.',
   nothingToForget: () => 'No encuentro nada así en lo que recuerdo.',
   // DK-14 AC4: erasing the history of what ANOMANDER did, after "Sí".
   confirmForgetHistory: (count: number) =>
     `¿Borro el historial de lo que he hecho por ti? ${count === 1 ? 'Es 1 acción' : `Son ${count} acciones`} y no podré recuperarlas.`,
   historyForgotten: () => 'Hecho, he borrado mi historial.',
   historyNotForgotten: () => 'Vale, no borro nada.',
+  /** S-201 (B55): "No" after a "Sí" that failed once it had erased part of the history. */
+  historyNotForgottenAfterPart: () =>
+    'Vale, no borro nada más, pero parte ya estaba borrado y no puedo recuperarlo.',
   noHistory: () => 'No tengo nada en mi historial.',
-  futureReceipt: (total: number, merchant: string, date: string) =>
+  futureReceipt: (total: Amount, merchant: string, date: string) =>
     `${formatAmount(total)} en ${merchant}, con fecha ${formatDate(date)}, que aún no ha llegado. ¿Lo apunto así o corrijo la fecha?`,
   categoryNotCreated: () => 'Vale, no la creo.',
   categoryExists: (categoryName: string) => `La categoría «${categoryName}» ya existe.`,
@@ -387,6 +495,15 @@ const es = {
   /** S-73. `provider` is the login button label, such as `ChatGPT`, or the pi-ai provider ID. */
   setupProviderUnconnected: (provider: string) =>
     `- Conectar tu cuenta de ${provider} (/login o su API key en el .env).`,
+  // DK-23 AC5: the same gaps as the desktop app's chat says them: about the window, never `.env`.
+  /** S-171. */
+  appSetupModelUnset: () => '- Elegir el modelo: abre Configuración, en la barra de arriba.',
+  /** S-172. */
+  appSetupModelUnknown: (model: string) =>
+    `- Un modelo que exista: ${model} no lo encuentro. Elige otro en Configuración.`,
+  /** S-173. `provider` as in S-73. */
+  appSetupProviderUnconnected: (provider: string) =>
+    `- Conectar tu cuenta de ${provider}: pon su clave en Configuración o conéctala en Suscripciones.`,
   /** S-74 (R-10 AC6); "No" replies S-55. */
   confirmWeeklySummary: () => '¿Te mando cada semana un resumen de tus gastos?',
   /** S-75: the reply to "Sí" to S-74 (R-10 AC6). */
@@ -397,6 +514,33 @@ const es = {
   weeklySummaryOff: () => 'Hecho, ya no te mando el resumen semanal.',
   /** S-78. */
   weeklySummaryWasOff: () => 'No tenía activado el resumen semanal.',
+  /** S-79: the reply to `/exportar`, before its files (R-29 AC3). */
+  exportSent: () =>
+    'Aquí tienes tus datos: gastos, líneas de compra y pendientes de confirmar, en CSV y en JSON.',
+  /** S-80: the export could not be written (R-29 AC3). */
+  exportFailed: () => 'No he podido exportar tus datos. Inténtalo de nuevo en un rato.',
+  /** S-81: `/exportar` in the app (R-29 AC4). */
+  exportOnlyInTelegram: () =>
+    'De momento la exportación solo llega por Telegram: escribe /exportar allí.',
+  /** S-130: a turn the principal stopped from the app (desktop DK-19); what was done stays. */
+  turnCancelled: () => 'Lo he dejado aquí. Lo que ya estaba hecho se queda como está.',
+  /**
+   * S-90 to S-94 (R-30): S-90 for every expense, S-91 with a filter, S-92 and S-93 when nothing
+   * was spent, each followed by S-94 when some expense of the period is pending confirmation.
+   */
+  expenseQuery: (answer: ExpenseQueryAnswer) => {
+    const [from, to] = queryDays(answer);
+    const period = answer.from === answer.to ? `El ${from}` : `Del ${from} al ${to}`;
+    const filter = queryFilter(answer);
+    const breakdown = queryBreakdown(answer, 'otros');
+    const sentence =
+      answer.count === 0
+        ? `${period} no hay gastos${filter === null ? '' : ` en ${filter}`}.`
+        : `${period}${filter === null ? '' : `, en ${filter}`}: ${formatAmount(answer.total)} en ${answer.count} ${answer.count === 1 ? 'gasto' : 'gastos'}.${breakdown === '' ? '' : ` ${breakdown}.`}`;
+    return answer.pending === 0
+      ? sentence
+      : `${sentence} Pendientes de confirmar: ${answer.pending}.`;
+  },
 } as const;
 
 /**
@@ -407,6 +551,8 @@ const esButtons = {
   register: 'Apuntar',
   correct: 'Corregir',
   discard: 'Descartar',
+  /** R-7 AC4: under the S-1 or S-2 of a typed expense, with `Corregir`. */
+  undo: 'Deshacer',
   yes: 'Sí',
   no: 'No',
   chatGpt: 'ChatGPT',
@@ -458,6 +604,18 @@ const en: typeof es = {
     "Something went wrong and I couldn't process your message. Can you send it again in a while?",
   discarded: (total, merchant) =>
     `Discarded: I haven't logged ${formatAmount(total)} at ${merchant}.`,
+  undone: (total, merchant) =>
+    `Undone: I removed ${formatAmount(total)} at ${merchant} from your expenses.`,
+  undoneNoMerchant: (total) => `Undone: I removed ${formatAmount(total)} from your expenses.`,
+  restored: (total, merchant, categoryName) =>
+    `Undone: it is ${formatAmount(total)} at ${merchant} (${category(categoryName)}) again.`,
+  restoredNoMerchant: (total, categoryName) =>
+    `Undone: it is ${formatAmount(total)} (${category(categoryName)}) again.`,
+  correctedNoMerchant: (total, categoryName) =>
+    `Corrected: ${formatAmount(total)} (${category(categoryName)}).`,
+  whichExpense: () =>
+    `Which expense should I fix? Tell me its amount, for example: the ${formatAmount(2340)} one.`,
+  nothingToCorrect: () => "I can't find a recent expense to fix.",
   receiptKept: (lastDay) =>
     `OK, I'll keep it until I can read it, until ${formatDate(lastDay)} at the latest.`,
   receiptNotKept: () => "OK, if I can't read it before then, I'll delete it in an hour.",
@@ -471,8 +629,12 @@ const en: typeof es = {
     `I've reached the maximum of ${steps} steps in a row, so I'm stopping here. If you want me to carry on, ask me again.`,
   computerFailed: () =>
     "I couldn't work out what to do on your computer. Can you ask me another way?",
-  connectionCall: (tool, server, args) => `I want to use “${tool}” from “${server}” with:\n${args}`,
+  connectionCall: (tool, server, summary, args) =>
+    summary === null
+      ? `I want to use “${tool}” from “${server}”, with no data.\n${args}`
+      : `I want to use “${tool}” from “${server}” with: ${summary}\n${args}`,
   connectionAllow: () => 'Allow',
+  connectionAllowAlways: () => 'Always allow',
   connectionRefuse: () => 'Stop',
   connectionStopped: () => "Stopped. I haven't done anything else.",
   connectionGone: () => 'That request is no longer pending.',
@@ -480,7 +642,10 @@ const en: typeof es = {
   routedScreen: () => "I'm looking at your screen.",
   routedComputer: () => "I'm on it, on your computer.",
   routedConnect: () => "I'll look it up in your connections.",
-  routeInApp: () => 'I can only do that from the ANOMANDER app on your Mac.',
+  routeInApp: () =>
+    onWindows()
+      ? "I can't do that on Windows yet."
+      : 'I can only do that from the ANOMANDER app on your Mac.',
   webSearchMissing: () =>
     'To search the internet I need the web search connection. Add it in Connections, in the ANOMANDER app, and ask me again.',
   connectionUsage: () => 'Tell me what you want me to do with your connections: /mcp and the task.',
@@ -518,11 +683,15 @@ const en: typeof es = {
     ),
   forgotten: () => "Done, I've forgotten it.",
   notForgotten: () => "OK, I won't forget anything.",
+  notForgottenAfterPart: () =>
+    "OK, I won't forget anything else, but part of it was already forgotten and I can't get it back.",
   nothingToForget: () => "I can't find anything like that in what I remember.",
   confirmForgetHistory: (count) =>
     `Shall I erase the history of what I've done for you? ${count === 1 ? "That's 1 action" : `That's ${count} actions`} and I won't be able to get them back.`,
   historyForgotten: () => "Done, I've erased my history.",
   historyNotForgotten: () => "OK, I won't erase anything.",
+  historyNotForgottenAfterPart: () =>
+    "OK, I won't erase anything else, but part of it was already erased and I can't get it back.",
   noHistory: () => "I don't have anything in my history.",
   futureReceipt: (total, merchant, date) =>
     `${formatAmount(total)} at ${merchant}, dated ${formatDate(date)}, which hasn't come yet. Shall I log it like that or correct the date?`,
@@ -582,11 +751,35 @@ const en: typeof es = {
     `- A model that exists in ${variable}: I can't find ${model}.`,
   setupProviderUnconnected: (provider) =>
     `- Your ${provider} account connected (/login or its API key in the .env).`,
+  appSetupModelUnset: () => '- The model chosen: open Settings, in the bar at the top.',
+  appSetupModelUnknown: (model) =>
+    `- A model that exists: I can't find ${model}. Pick another one in Settings.`,
+  appSetupProviderUnconnected: (provider) =>
+    `- Your ${provider} account connected: add its key in Settings or connect it in Subscriptions.`,
   confirmWeeklySummary: () => 'Shall I send you a summary of your expenses every week?',
   weeklySummaryOn: () => "Done: I'll send you a summary of your expenses every week.",
   weeklySummaryAlreadyOn: () => 'I already send you a summary of your expenses every week.',
   weeklySummaryOff: () => "Done, I won't send you the weekly summary any more.",
   weeklySummaryWasOff: () => "The weekly summary wasn't on.",
+  exportSent: () =>
+    'Here is your data: expenses, purchase lines and pending confirmations, as CSV and JSON.',
+  exportFailed: () => "I couldn't export your data. Try again in a while.",
+  exportOnlyInTelegram: () =>
+    'For now the export only comes through Telegram: send /exportar there.',
+  turnCancelled: () => 'I stopped there. Anything already done stays as it is.',
+  expenseQuery: (answer) => {
+    const [from, to] = queryDays(answer);
+    const period = answer.from === answer.to ? `on ${from}` : `from ${from} to ${to}`;
+    const filter = queryFilter(answer);
+    const breakdown = queryBreakdown(answer, 'others');
+    const sentence =
+      answer.count === 0
+        ? `No expenses${filter === null ? '' : ` for ${filter}`} ${period}.`
+        : `${capitalized(period)}${filter === null ? '' : `, for ${filter}`}: ${formatAmount(answer.total)} in ${answer.count} ${answer.count === 1 ? 'expense' : 'expenses'}.${breakdown === '' ? '' : ` ${breakdown}.`}`;
+    return answer.pending === 0
+      ? sentence
+      : `${sentence} Waiting for your confirmation: ${answer.pending}.`;
+  },
 };
 
 /** Every bot phrase, in the language chosen when it is read. */
@@ -596,6 +789,7 @@ const enButtons: typeof esButtons = {
   register: 'Log',
   correct: 'Edit',
   discard: 'Discard',
+  undo: 'Undo',
   yes: 'Yes',
   no: 'No',
   chatGpt: 'ChatGPT',

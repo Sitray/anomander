@@ -1,12 +1,15 @@
 // DK-4: the chat. The container: it owns the connection and the draft, and hands both to the
 // presentational list and composer.
 import type { ComputerAction } from '@anomander/protocol';
-import { type DragEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type DragEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { DaemonStatus, LocalChannel } from '../shell.ts';
 import { strings } from '../strings.ts';
+import { AlertIcon } from '../ui/icons.tsx';
+import './chat.css';
 import { Composer } from './Composer.tsx';
-import { isWaiting } from './conversation.ts';
+import { type Conversation, isWaiting } from './conversation.ts';
 import { emptyStateFor, MessageList } from './MessageList.tsx';
+import { matchesIn } from './search.ts';
 import { useChat } from './use-chat.ts';
 import { useDraft } from './use-draft.ts';
 
@@ -35,10 +38,32 @@ export interface ChatScreenProps {
   onTaskRunning?: (running: boolean) => void;
   /** Subscribes `stop` to the menu bar's "Detener tarea"; answers how to unsubscribe. */
   subscribeStop?: (stop: () => void) => () => void;
+  /**
+   * B48: subscribes `shown` to the shell showing the window again (closing it only hides it);
+   * answers how to unsubscribe.
+   */
+  subscribeShown?: (shown: () => void) => () => void;
+  /**
+   * DK-18, DK-17 AC6: subscribes `changed` to an erase or a correction made outside the chat, in
+   * Memoria or Gastos; answers how to unsubscribe.
+   */
+  subscribeStoredChanged?: (changed: () => void) => () => void;
   /** The model the daemon answers with (S2); `null` or absent when none is set. */
   model?: string | null;
   /** S5: starts the daemon, offered by the empty chat while it is stopped. */
   onStart?: () => void;
+  /**
+   * DK-11 AC13: adds the web search connection; `true` when saved, `false` when it was already
+   * there. Absent where the window cannot add one: the chat then only says it is missing.
+   */
+  onAddWebSearch?: () => Promise<boolean>;
+  /**
+   * B25: opens an http(s) address in the principal's browser; absent where the shell cannot.
+   * B86: when the promise it returns rejects, the composer says the link did not open.
+   */
+  onOpenLink?: (url: string) => Promise<unknown>;
+  /** DK-21: opens the setup from the model's name under the composer. */
+  onOpenSetup?: () => void;
 }
 
 /** Why there is no channel, in the principal's words. */
@@ -52,9 +77,17 @@ const withoutChannel = ({ state, reason }: DaemonStatus): string => {
 
 const carriesFiles = (event: DragEvent): boolean => event.dataTransfer.types.includes('Files');
 
+/** DK-16: where "Borrar conversación" is: asked, on its way, or why it did not erase. */
+type Erase = 'idle' | 'asking' | 'erasing' | 'not_done' | 'unknown';
+
+/** DK-10: an action waiting for Permitir, which erasing would leave unanswerable. */
+const proposing = ({ messages }: Conversation): boolean =>
+  messages.some((message) => message.kind === 'bot' && message.proposal !== null && !message.press);
+
 export function ChatScreen(props: ChatScreenProps) {
   const { daemon, channel, onThinking, onReply, onCaptureScreen, onPerformAction } = props;
-  const { onReveal, onTaskRunning, subscribeStop, model = null } = props;
+  const { onReveal, onTaskRunning, subscribeStop, model = null, onAddWebSearch } = props;
+  const { subscribeShown, subscribeStoredChanged, onOpenLink } = props;
   const draft = useDraft();
   const computer = useMemo(
     () =>
@@ -75,8 +108,44 @@ export function ChatScreen(props: ChatScreenProps) {
     // DK-9: a look does not keep the app out of the way.
     ...(onCaptureScreen === undefined ? {} : { look: () => onCaptureScreen() }),
     onProblem: draft.warn,
+    ...(onAddWebSearch === undefined ? {} : { addWebSearch: onAddWebSearch }),
   });
+  const { warn, withdraw } = draft;
+  // B86: a link that did not open says so until one opens, which takes back only that notice.
+  // Only the latest click decides, however the opens settle; one that throws at once failed too.
+  const latestOpen = useRef(0);
+  const openLink = useMemo(
+    () =>
+      onOpenLink === undefined
+        ? undefined
+        : (url: string) => {
+            latestOpen.current += 1;
+            const click = latestOpen.current;
+            new Promise<unknown>((resolve) => resolve(onOpenLink(url))).then(
+              () => click === latestOpen.current && withdraw(strings.chat.linkNotOpened),
+              () => click === latestOpen.current && warn(strings.chat.linkNotOpened),
+            );
+          },
+    [onOpenLink, warn, withdraw],
+  );
   const [dropping, setDropping] = useState(false);
+  /** B23: how many times an example asked for the caret. */
+  const [focusRequest, setFocusRequest] = useState(0);
+  const fillWith = (example: string) => {
+    draft.setText(example);
+    setFocusRequest((count) => count + 1);
+  };
+  const [erase, setErase] = useState<Erase>('idle');
+  const eraseQuestion = useId();
+  /** DK-21: what the principal searches for in the loaded conversation. */
+  const [search, setSearch] = useState('');
+  const found =
+    search.trim() === ''
+      ? null
+      : chat.conversation.messages.reduce(
+          (count, message) => count + matchesIn(message.text, search).length,
+          0,
+        );
   /** `dragenter` minus `dragleave`: both also fire for every child the pointer crosses. */
   const dragDepth = useRef(0);
 
@@ -84,9 +153,33 @@ export function ChatScreen(props: ChatScreenProps) {
   useEffect(() => onThinking?.(waiting), [waiting, onThinking]);
   useEffect(() => () => onThinking?.(false), [onThinking]);
 
-  const { running, stop } = chat;
+  const { running, stop, turn, cancel } = chat;
   useEffect(() => onTaskRunning?.(running), [running, onTaskRunning]);
+  const section = useRef<HTMLElement>(null);
+  // DK-19, B27: Esc stops a task on the computer that runs, or else the answer owed when it can be
+  // stopped; only while the chat is the screen shown, and never what something else took.
+  const stoppable = turn?.stoppable === true && !turn.stopping;
+  useEffect(() => {
+    if (!running && !stoppable) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (section.current === null || section.current.closest('[hidden]') !== null) return;
+      // DK-21: Esc in a search with words empties it, as the field does; it stops nothing.
+      const { target } = event;
+      if (target instanceof HTMLInputElement && target.type === 'search' && target.value !== '') {
+        return;
+      }
+      event.preventDefault();
+      if (running) stop();
+      else cancel();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [running, stoppable, stop, cancel]);
   useEffect(() => subscribeStop?.(stop), [subscribeStop, stop]);
+  const { shownAgain, storedChanged } = chat;
+  useEffect(() => subscribeShown?.(shownAgain), [subscribeShown, shownAgain]);
+  useEffect(() => subscribeStoredChanged?.(storedChanged), [subscribeStoredChanged, storedChanged]);
 
   const disabled = channel === null;
   const connecting = chat.conversation.connection !== 'open';
@@ -95,6 +188,15 @@ export function ChatScreen(props: ChatScreenProps) {
     : connecting
       ? strings.chat.disabled.connecting
       : null;
+
+  // DK-16: nothing is erased while the daemon owes an answer or a step waits for the principal.
+  const erasable =
+    !connecting && !waiting && !running && !proposing(chat.conversation) && erase !== 'erasing';
+  const eraseNow = async () => {
+    setErase('erasing');
+    const outcome = await chat.clear();
+    setErase(outcome === 'done' ? 'idle' : outcome);
+  };
 
   // DK-13: every message goes as it is; the daemon decides whether it is a look or a task.
   const submit = () => {
@@ -118,6 +220,7 @@ export function ChatScreen(props: ChatScreenProps) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: a drop target; the keyboard's way to attach is the composer's button.
     <section
+      ref={section}
       className="chat"
       data-offline={disabled || undefined}
       data-dropping={dropping || undefined}
@@ -142,15 +245,79 @@ export function ChatScreen(props: ChatScreenProps) {
         if (!disabled) draft.addFiles(Array.from(event.dataTransfer.files));
       }}
     >
+      {chat.conversation.messages.length > 0 && (
+        <div className="chat-bar">
+          <span className="chat-search">
+            <input
+              type="search"
+              aria-label={strings.chat.search}
+              placeholder={strings.chat.search}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <span className="chat-search-count" aria-live="polite">
+              {found === null ? '' : strings.chat.searchCount(found)}
+            </span>
+          </span>
+          {erase === 'not_done' || erase === 'unknown' ? (
+            <p className="message-problem" role="alert">
+              <AlertIcon />
+              <span>
+                {erase === 'unknown' ? strings.chat.clearUnknown : strings.chat.clearFailed}
+              </span>
+            </p>
+          ) : null}
+          {erase === 'asking' || erase === 'erasing' ? (
+            <span className="chat-bar-confirm">
+              <span id={eraseQuestion}>{strings.chat.confirmClear}</span>
+              <button
+                type="button"
+                className="link"
+                aria-describedby={eraseQuestion}
+                disabled={!erasable}
+                onClick={() => void eraseNow()}
+              >
+                {erase === 'erasing' ? strings.chat.clearing : strings.chat.confirmClearYes}
+              </button>
+              <button
+                type="button"
+                className="link"
+                aria-describedby={eraseQuestion}
+                // biome-ignore lint/a11y/noAutofocus: the button it replaces had the focus.
+                autoFocus
+                disabled={erase === 'erasing'}
+                onClick={() => setErase('idle')}
+              >
+                {strings.chat.keepConversation}
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="link"
+              disabled={!erasable}
+              onClick={() => setErase('asking')}
+            >
+              {strings.chat.clearConversation}
+            </button>
+          )}
+        </div>
+      )}
       <MessageList
         messages={chat.conversation.messages}
         waiting={waiting}
+        turn={turn}
+        onStop={cancel}
+        onExample={fillWith}
+        onOpenLink={openLink}
         empty={emptyStateFor(disabled ? daemon : null, props.onStart)}
         onRetry={chat.retry}
         onRestart={chat.restart}
         onPress={chat.press}
         onAllow={chat.allow}
         onRefuse={chat.refuse}
+        onAddWebSearch={onAddWebSearch === undefined ? undefined : chat.addWebSearch}
+        search={search}
       />
       {chat.running && (
         <div className="task-bar">
@@ -169,8 +336,10 @@ export function ChatScreen(props: ChatScreenProps) {
         onText={draft.setText}
         onFiles={draft.addFiles}
         model={model}
+        onOpenSetup={props.onOpenSetup}
         onRemove={draft.remove}
         onSubmit={submit}
+        focusRequest={focusRequest}
       />
       {dropping && (
         <div className="drop-hint" aria-hidden="true">
