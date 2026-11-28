@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/chat.png" alt="ANOMANDER's chat window: “€23 dinner at Casa Julián” is logged as a restaurants expense" width="820">
+  <img src="docs/media/chat.jpg" alt="ANOMANDER's chat window: “€23 dinner at Casa Julián” is logged as a restaurants expense" width="820">
 </p>
 
 <h1 align="center">ANOMANDER</h1>
@@ -39,8 +39,8 @@ You just write. ANOMANDER decides from your words whether to log something, look
 | `What do you know about me?` | Says what you told it and what it deduced; the Memory screen lets you **Forget** each one. |
 
 <p align="center">
-  <img src="docs/media/expenses.png" alt="The Expenses screen: a month of expenses, each saying how ANOMANDER knows it" width="49%">
-  <img src="docs/media/always-allow.png" alt="A Notion call waiting for Allow, Always allow or Stop" width="49%">
+  <img src="docs/media/expenses.jpg" alt="The Expenses screen: a month of expenses, each saying how ANOMANDER knows it" width="49%">
+  <img src="docs/media/always-allow.jpg" alt="A Notion call waiting for Allow, Always allow or Stop" width="49%">
 </p>
 
 ## Why it is different
