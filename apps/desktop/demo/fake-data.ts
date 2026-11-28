@@ -6,6 +6,7 @@ export const SAID = {
   expense: '€23 dinner at Casa Julián',
   notion: 'What is still open in the launch plan in Notion?',
   computer: 'Tell Lucy the demo is ready in the open draft, then send it.',
+  invoices: 'How much did I invoice in October?',
   web: 'When does Harbour Books open on Saturday? Look it up online.',
   spending: 'How much did I spend on restaurants in November?',
 } as const;
@@ -126,5 +127,18 @@ export const MODEL = {
   key: 'ANTHROPIC_API_KEY',
 } as const;
 
-/** The server of one's own the principal starts to add by hand. */
-export const SERVER = { name: 'Invoices' } as const;
+/** The server the principal adds by hand, its one read-only tool, and what the tool answers. */
+export const SERVER = {
+  name: 'Invoices',
+  command: 'npx',
+  args: ['-y', '@example/invoices-mcp'],
+  key: 'INVOICES_API_KEY',
+  secret: 'demo-not-a-real-key',
+  readOnly: ['search_invoices'],
+  answer: [
+    'You sent 4 invoices in October, €3,180 in all:',
+    '· Tidewater Studio: €1,450',
+    '· Elm Workshop: €980',
+    '· Beacon Books: €750 (2 invoices)',
+  ].join('\n'),
+} as const;

@@ -33,6 +33,7 @@ import {
   MAIL,
   MODEL,
   NOTION,
+  SERVER,
   SPENDING,
   TARGETS,
   type TargetName,
@@ -295,6 +296,10 @@ const answerTo = (request: ChatText | ChatButtonPress | ChatComputer): Answer =>
     return hasWebSearch()
       ? { afterMs: 1900, text: WEB.answer, progress: 'web_search' }
       : { afterMs: 1400, text: said.webSearchMissing(), offer: 'web_search' };
+  }
+  if (text.includes('invoice')) {
+    // DK-11: the tool is in the server's read-only list, so the call is made without asking.
+    return { afterMs: 1900, text: SERVER.answer, progress: 'connection' };
   }
   if (text.includes('spend')) {
     // Long enough for the principal to go back to another app before it comes.

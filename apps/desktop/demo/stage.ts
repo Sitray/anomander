@@ -756,7 +756,7 @@ const film = async (): Promise<void> => {
   await wait(1700);
 
   // 8. Connections again: the tool allowed for good, with its way back (DK-24 AC3), and under
-  // "Advanced" the form for a server of one's own.
+  // "Advanced" a server of one's own, added by hand.
   scene('mcp');
   void tell('Always allow', 'Change your mind?', 'Remove it here.');
   void moveCamera(whole(), 800);
@@ -781,14 +781,62 @@ const film = async (): Promise<void> => {
   await wait(300);
   await clickInApp(add, 200);
   const name = await until(() => fieldOf(strings.connections.name), 'the form');
-  void moveCamera(whole(1.6), 700);
+  await moveCamera(whole(1.6), 600);
+  speed(2);
   await fill(name, SERVER.name);
-  await wait(800);
-  void moveCamera(whole(), 700);
+  await fill(
+    await until(() => fieldOf(strings.connections.command), 'the command'),
+    SERVER.command,
+  );
+  await fill(
+    await until(() => fieldOf(strings.connections.args), 'the arguments'),
+    SERVER.args.join('\n'),
+  );
+  void tell('MCP', 'Its keys stay', 'in your Mac’s keychain.');
+  const keyName = await until(() => inApp<HTMLInputElement>('input[id$="-value-name"]'), 'a key');
+  await fill(keyName, SERVER.key);
+  await fill(
+    await until(() => inApp<HTMLInputElement>('input[id$="-value"]'), 'its value'),
+    SERVER.secret,
+  );
+  await clickInApp(await until(() => inApp('.key-add-row .button'), 'Add'), 120);
+  await wait(500);
+  void tell('Read-only', 'You choose', 'which tools only read.');
+  const readOnly = await until(() => fieldOf(strings.connections.readOnly), 'the read-only tools');
+  await fill(readOnly, SERVER.readOnly.join('\n'));
+  await wait(700);
+  speed(1);
+  await clickInApp(await until(() => inApp('.setup-actions .button.primary'), 'Save'), 220);
+  const listed = await until(
+    () =>
+      [...appDocument().querySelectorAll<HTMLElement>('.servers .key-name')].find(
+        (row) => row.textContent === SERVER.name,
+      ),
+    'the server in the list',
+  );
+  await wait(200);
+  await bring(listed, 0.5);
+  void tell('MCP', 'Your server,', 'ready to use.');
+  await moveCamera(closeUp(down(listed)), 800);
+  await wait(1700);
+  void moveCamera(whole(), 800);
   await wait(300);
   await backToChat();
 
-  // 9. A task on the computer: routine steps go, the step of care waits.
+  // 9. Its tool, used from the chat: one marked read-only does not ask.
+  scene('mcp-chat');
+  void tell('Read-only', 'Read-only tools', 'just answer.');
+  answers = botMessages().length;
+  await say(SAID.invoices);
+  const invoices = await nextAnswer(answers, 'the invoices');
+  await wait(200);
+  await moveCamera(closeUp(down(invoices) - 20), 700);
+  await wait(2300);
+  if (!invoices.textContent?.includes(SERVER.answer.slice(0, 12))) {
+    throw new Error('the answer of the read-only tool is not on screen');
+  }
+
+  // 10. A task on the computer: routine steps go, the step of care waits.
   scene('computer');
   void tell('Computer control', 'It uses your Mac', 'for you.');
   await hideApp();
@@ -845,7 +893,7 @@ const film = async (): Promise<void> => {
   };
   await moveCamera(DESK, 900);
 
-  // 10. The notch: "Finished". The camera is there when the pill drops.
+  // 11. The notch: "Finished". The camera is there when the pill drops.
   await until(() => mailState === 3, 'the message to be sent');
   await wait(500);
   scene('notch');
@@ -854,7 +902,7 @@ const film = async (): Promise<void> => {
   await until(() => dropped, 'the end of the task');
   await wait(1900);
 
-  // 11. Behind the chat's back: the principal asks and goes back to the mail; the answer comes as a
+  // 12. Behind the chat's back: the principal asks and goes back to the mail; the answer comes as a
   // notification, and the notch says it is over.
   scene('notify');
   void tell('Notifications', 'Ask, and get on', 'with your work.');
@@ -874,7 +922,7 @@ const film = async (): Promise<void> => {
   void tell('Notifications', 'The answer', 'comes to you.');
   await wait(2700);
 
-  // 12. The bare wallpaper again, the mark and one line.
+  // 13. The bare wallpaper again, the mark and one line.
   scene('end');
   beat.dataset.on = 'false';
   cameraElement.dataset.off = 'true';
