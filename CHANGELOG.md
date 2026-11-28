@@ -53,6 +53,8 @@ The first release with downloads: the Mac app for Apple silicon and the Windows 
 
 ### Fixed
 
+- On Windows the empty chat no longer offers "What's on my screen?" nor says it looks at the screen, which only the Mac app does for now.
+- The ledger export (`/exportar`) also guards a cell that starts with a hyphen, a non-breaking hyphen, an em dash or a small em dash (U+2010 to U+2014, U+FE58) against being read as a formula by a spreadsheet.
 - Using the "Deshacer" under a correction also withdraws the "¿Lo convierto en regla?" (S-12) that correction led to: a late "Sí" to it answers S-19 and stores no rule. Only the offer sent after that correction's reply, which names its "Deshacer" in its basis, is withdrawn: one that another expense or correction led to stays open, even when it counts the same expense. A correction whose "Deshacer" was used before its reply's delivery was handled opens no S-12 at all (R-7 AC9, R-13 AC2, B79).
 - A Telegram reply to a "Corregido…" whose "Deshacer" was already used corrects that expense again, with its own "Deshacer", instead of reaching the processor as a new message, while the expense is still recorded (R-17 AC2, B79). A reply to an "Apuntado…" whose expense was taken out is a new message, as before.
 - The "Deshacer" under a correction now answers S-19 and changes nothing when any value it would put back, the mode included, changed after that correction, even with the correction's declarations still standing: its payload keeps the values the correction left. One stored before this keeps checking the declarations only (R-7 AC9, B79).

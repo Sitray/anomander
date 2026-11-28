@@ -1,12 +1,65 @@
-# ANOMANDER
+<p align="center">
+  <img src="docs/media/chat.jpg" alt="ANOMANDER's chat window: “€23 dinner at Casa Julián” is logged as a restaurants expense" width="820">
+</p>
 
-A personal assistant that understands your world, knows what is true, knows what it may do, and carries a matter to a verifiable result.
+<h1 align="center">ANOMANDER</h1>
 
-> Status: version 0.2.0. The app is a [download](#download) from GitHub Releases, unsigned, or built from source. Milestones M0 to M6 of the [PRD](PRD.md) roadmap (§17) are built: see [What works today](#what-works-today) and the [CHANGELOG](CHANGELOG.md). The design is in [`docs/`](docs).
+<p align="center">
+  A personal assistant on your computer that keeps your expenses, uses your tools and acts on your screen,<br>
+  and asks before anything that matters.
+</p>
 
-The app speaks English, or Spanish on a computer whose language is Spanish. It runs on macOS and, without a look at the screen or tasks on the computer for now, on Windows. Telegram replies follow `ANOMANDER_LOCALE` (`es` by default for Docker, `en` for English; the Mac app sets it from the system's language), see PRD §12. Amounts are in `ANOMANDER_CURRENCY` (`EUR` by default); stored expenses keep their own currency.
+<p align="center">
+  <a href="https://github.com/Sitray/anomander/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Sitray/anomander?include_prereleases&sort=semver"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="macOS (Apple silicon) and Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
+</p>
 
-To run your own, [download the app](#download), or see [Getting started](#getting-started) (Docker and Telegram), [Run the Mac app](#run-the-mac-app) or [Run the app on Windows](#run-the-app-on-windows) to build it.
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#what-you-can-ask-it">What you can ask it</a> ·
+  <a href="#getting-started">Run it with Docker and Telegram</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+## What you can ask it
+
+You just write. ANOMANDER decides from your words whether to log something, look at the screen, act on the computer or use one of your connections, and says which.
+
+| You write | ANOMANDER |
+| --- | --- |
+| `€23 dinner at Casa Julián` | Logs a €23.00 restaurants expense. |
+| *a photo of a receipt* | Reads the merchant, the total and each line, and marks what it inferred. |
+| `How much have I spent this month?` | Answers from your ledger, never from memory. |
+| `Remind me tomorrow at 9 to call the dentist` | Sets the reminder and tells you when it is due. |
+| `What's on my screen?` | Takes a look and answers. The capture is never stored (macOS). |
+| `Open Notes and write: buy bread` | Does it step by step, and waits for **Allow** before Enter or anything that sends, pays or deletes (macOS). |
+| `What is still open in the launch plan in Notion?` | Calls your Notion connection, after **Allow** or **Always allow** for that tool. |
+| `Search the web for tomorrow's weather` | Searches the web, or offers **Add web search** if it is off. |
+| `What do you know about me?` | Says what you told it and what it deduced; the Memory screen lets you **Forget** each one. |
+
+<p align="center">
+  <img src="docs/media/expenses.jpg" alt="The Expenses screen: a month of expenses, each saying how ANOMANDER knows it" width="49%">
+  <img src="docs/media/always-allow.jpg" alt="A Notion call waiting for Allow, Always allow or Stop" width="49%">
+</p>
+
+## Why it is different
+
+- **Capability is not permission.** It can control your computer and call your tools, but a step of care or a tool that writes waits for you. That rule is enforced in code, not left to the model.
+- **It knows what is true.** Every fact is kept as something you said, something it saw or something it deduced, and it tells you which. Recording an expense, yes; moving money, never.
+- **Local first, any model.** Your ledger, memory and history stay in a database on your machine and your keys in the system's secret store. Use Claude, GPT, Gemini, a local model or your ChatGPT subscription. The screenshots here were taken with Claude Fable 5.2.
+
+## Quick start
+
+1. **[Download](#download)** the app for a Mac with Apple silicon or for Windows, and open it (the builds are unsigned: the download section says how to open them the first time).
+2. **Set it up**: choose a model provider and paste its key, or connect a subscription. Telegram is optional.
+3. **Write** something from the table above.
+
+Prefer a server? [Run it with Docker and Telegram](#getting-started). Want to build it? See [Run the Mac app](#run-the-mac-app) or [Run the app on Windows](#run-the-app-on-windows).
+
+> Status: version 0.2.0, milestones M0 to M6 of the [PRD](PRD.md) roadmap (§17). See [What works today](#what-works-today), the [CHANGELOG](CHANGELOG.md) and the design in [`docs/`](docs).
+>
+> The app speaks English, or Spanish on a computer whose language is Spanish. On Windows there is no look at the screen or task on the computer yet. Telegram replies follow `ANOMANDER_LOCALE` (`es` by default for Docker, `en` for English; the app sets it from the system's language), see PRD §12. Amounts are in `ANOMANDER_CURRENCY` (`EUR` by default); stored expenses keep their own currency.
 
 ## What works today
 
@@ -21,17 +74,17 @@ The Mac app:
 | Part | What it does | Spec |
 | --- | --- | --- |
 | Chat and setup | Talk to ANOMANDER in a window; the setup screen keeps the model keys and, if you use Telegram, the bot token in the macOS Keychain | DK-1 to DK-5 |
-| Menu bar and notch | The menu bar icon shows a wave while ANOMANDER works. When the work ends, a drop grows out of the notch saying "Ha terminado" and retracts | DK-6 |
+| Menu bar and notch | The menu bar icon shows a wave while ANOMANDER works. When the work ends, a drop grows out of the notch saying "Finished" ("Ha terminado") and retracts | DK-6 |
 | No mode buttons | You just write. From your words the daemon decides whether to look at the screen, act on the computer or use your connections, and says which | DK-13 |
 | A look at the screen | Captures the screen and answers about it. The capture is never stored | DK-9 |
-| Tasks on the computer | One step at a time, at most 12. A routine step runs; a step of care (Enter, Space, Spotlight, the app switcher, a click on a send, pay or delete control, every fifth step) waits for "Permitir" | DK-10 |
-| Connections | MCP servers from `mcp.json` or the Conexiones screen: one "Conectar" for Notion, Linear and Atlassian, or any server by hand under "Avanzado", with OAuth for servers reached by URL. A tool marked read-only runs; any other call waits for "Permitir", shown in a plain line above its exact arguments, or "Permitir siempre" for that tool of that server, listed in Conexiones with "Quitar" | DK-11, DK-24 |
-| Web search | Checked on the first setup, or the "Búsqueda web" card in Conexiones, adds `pi-web-access` (pinned, with its dependencies, in `pnpm-lock.yaml`). "Búscame dónde comprar…" then searches the web instead of using the computer; with no key, searches go to Exa. Reading a page asks first | DK-11 AC11, AC13, DK-13 AC5 |
-| Memories and history | Looks and computer tasks know what you told it about yourself. A local history of what it did answers "¿qué hiciste ayer?" and is erased on request | DK-14 |
-| Memoria | A screen with what it remembers about you, each marked "Me lo dijiste" or "Lo deduje", and what it did, each with "Olvidar" | DK-18 |
-| The conversation | Kept in the local database, Telegram included, for 90 days: the chat shows it again after you quit the app, and ANOMANDER picks up the last half hour after a restart. It is stored only on your machine (the last turns go to the model provider with each message, as below); "Borrar conversación" or a confirmed "olvida" erases it; forgetting one item in Memoria erases only the messages that mention it | DK-16 |
-| Subscription login | Connect ChatGPT or Kimi Code from the Suscripciones screen | DK-15 |
-| Expenses | The Gastos screen shows a month's expenses, read only, with their total and how ANOMANDER knows each one ("Me lo dijiste", "Deducido"); pending ones are counted apart | DK-17 |
+| Tasks on the computer | One step at a time, at most 12. A routine step runs; a step of care (Enter, Space, Spotlight, the app switcher, a click on a send, pay or delete control, every fifth step) waits for "Allow" ("Permitir") | DK-10 |
+| Connections | MCP servers from `mcp.json` or the Connections screen: one "Connect" for Notion, Linear and Atlassian, or any server by hand under "Advanced", with OAuth for servers reached by URL. A tool marked read-only runs; any other call waits for "Allow", shown in a plain line above its exact arguments, or "Always allow" for that tool of that server, listed in Connections with "Remove" | DK-11, DK-24 |
+| Web search | Checked on the first setup, or the "Web search" card in Connections, adds `pi-web-access` (pinned, with its dependencies, in `pnpm-lock.yaml`). "Find me where to buy…" then searches the web instead of using the computer; with no key, searches go to Exa. Reading a page asks first | DK-11 AC11, AC13, DK-13 AC5 |
+| Memories and history | Looks and computer tasks know what you told it about yourself. A local history of what it did answers "what did you do yesterday?" and is erased on request | DK-14 |
+| Memory | A screen with what it remembers about you, each marked "You told me" or "I deduced it", and what it did, each with "Forget" | DK-18 |
+| The conversation | Kept in the local database, Telegram included, for 90 days: the chat shows it again after you quit the app, and ANOMANDER picks up the last half hour after a restart. It is stored only on your machine (the last turns go to the model provider with each message, as below); "Erase conversation" or a confirmed "forget" erases it; forgetting one item in Memory erases only the messages that mention it | DK-16 |
+| Subscription login | Connect ChatGPT or Kimi Code from the Subscriptions screen | DK-15 |
+| Expenses | The Expenses screen shows a month's expenses, read only, with their total and how ANOMANDER knows each one ("You told me", "Inferred"); pending ones are counted apart | DK-17 |
 | A ledger from Docker | Imports a ledger copied out of a Docker install into the app's empty one | DK-12 |
 
 Not built yet:
@@ -126,6 +179,8 @@ ANOMANDER is an open-source project in a public repository, released under the [
 3. **Providers are chosen at install time.** Whoever runs it picks their model (API, subscription or local) and their front door; the core assumes none.
 4. **The ontology is public.** These documents are the specification: every contribution must respect it, and any app can be built on top of it.
 
+To contribute, read [CONTRIBUTING](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). To report a vulnerability, see [SECURITY](SECURITY.md).
+
 ## What leaves your machine
 
 Your data stays on the machine that runs ANOMANDER, except for what goes to these places:
@@ -134,15 +189,15 @@ Your data stays on the machine that runs ANOMANDER, except for what goes to thes
 | --- | --- |
 | The model provider you chose | What you write, the last turns of the conversation (at most 10, from the last 30 minutes), your memories, the recent history of what ANOMANDER did, the tools of your connections, receipt photos, and the screen capture of a look at the screen or of a task on the computer |
 | Telegram, if you set up a bot | Your messages and receipt photos to the bot, and its replies and reminders |
-| Exa (exa.ai), if web search is on | What ANOMANDER searches for, with no account. Another search engine or a proxy asks first; pages are read from your machine, after "Permitir" |
-| The servers you connect (Notion, Linear, Atlassian or your own) | The calls ANOMANDER makes to their tools. A tool marked read-only, or one you allowed with "Permitir siempre", runs without asking; any other call waits for "Permitir" |
+| Exa (exa.ai), if web search is on | What ANOMANDER searches for, with no account. Another search engine or a proxy asks first; pages are read from your machine, after "Allow" |
+| The servers you connect (Notion, Linear, Atlassian or your own) | The calls ANOMANDER makes to their tools. A tool marked read-only, or one you allowed with "Always allow", runs without asking; any other call waits for "Allow" |
 | Apps holding your read API token | The views `gastos`, `lineas_de_compra` and `pendientes_de_confirmar`. Off unless `ANOMANDER_API_TOKEN` is set; an address off the machine also needs `ANOMANDER_API_ALLOW_PLAIN_HTTP=1` |
 
 What stays local:
 
 - The data folder: the SQLite database (expenses, categories, policies, memories, the conversation for 90 days and the history of what ANOMANDER did) and the receipt photos, readable by their owner only.
 - Secrets: in the macOS Keychain or the Windows Credential Manager for the app, in `.env` and the login file at `ANOMANDER_AUTH_PATH` for Docker.
-- Screen captures and receipt images in the conversation are never stored: a receipt is kept as its `[foto de ticket]` line. "Borrar conversación", a confirmed "olvida" and the 90-day retention erase the conversation for real.
+- Screen captures and receipt images in the conversation are never stored: a receipt is kept as its `[foto de ticket]` line. "Erase conversation", a confirmed "forget" and the 90-day retention erase the conversation for real.
 
 See [PRD](PRD.md) §16 for the full rules.
 
@@ -246,7 +301,7 @@ Steps:
    APPLE_SIGNING_IDENTITY="<identity name or hash>" pnpm --dir apps/desktop tauri build --debug
    ```
    The app is `apps/desktop/src-tauri/target/debug/bundle/macos/ANOMANDER.app`.
-4. **Set it up.** Open the app and fill in the setup screen: choose the model's provider (a model is suggested for it) and paste its key, or connect a subscription from Suscripciones; "Probar" checks the saved model with one real call. Telegram is optional: add the bot token and your Telegram ID to talk to ANOMANDER there too, or leave both empty to use the app's chat alone. "Búsqueda web" comes checked: leave it so to let ANOMANDER search the internet (the note beside it says what leaves the Mac), or uncheck it and add it later from Conexiones.
+4. **Set it up.** Open the app and fill in the setup screen: choose the model's provider (a model is suggested for it) and paste its key, or connect a subscription from Subscriptions; "Test" checks the saved model with one real call. Telegram is optional: add the bot token and your Telegram ID to talk to ANOMANDER there too, or leave both empty to use the app's chat alone. "Web search" comes checked: leave it so to let ANOMANDER search the internet (the note beside it says what leaves the Mac), or uncheck it and add it later from Conexiones.
 5. **Allow it.** In System Settings (Ajustes del Sistema) › Privacy & Security (Privacidad y seguridad), turn ANOMANDER on under Screen Recording (for a look at the screen) and Accessibility (for tasks on the computer). Until then the app says how and does nothing.
 
 Good to know:
@@ -295,7 +350,7 @@ Good to know:
 ANOMANDER reaches its model through [pi-ai](https://github.com/earendil-works/pi), either way:
 
 - **An API key** in `.env`, in the provider's own variable (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`). This is the only way for providers without a subscription login, such as opencode, Gemini or DeepSeek.
-- **Your subscription**: ChatGPT or Kimi Code. Send `/login` to the bot and follow the link, or run `pnpm run login` in a terminal on the server. `/logout` or `pnpm run logout <provider>` disconnects it. A login takes precedence over that provider's API key. In the Mac app, connect it from the Suscripciones screen instead: the app keeps it in the Keychain (DK-15).
+- **Your subscription**: ChatGPT or Kimi Code. Send `/login` to the bot and follow the link, or run `pnpm run login` in a terminal on the server. `/logout` or `pnpm run logout <provider>` disconnects it. A login takes precedence over that provider's API key. In the Mac app, connect it from the Subscriptions screen instead: the app keeps it in the Keychain (DK-15).
 
 Logins are stored in the file at `ANOMANDER_AUTH_PATH` (default `./data/auth.json`), readable only by its owner and never committed. See [`packages/daemon/README.md`](packages/daemon/README.md#model-login-r-27).
 

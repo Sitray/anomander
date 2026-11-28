@@ -1,6 +1,6 @@
 # Contributing
 
-ANOMANDER is built with [Gentle AI](https://github.com/Gentleman-Programming/gentle-ai) and its Organic Driven Development (ODD) workflow. The [PRD](PRD.md) is the source of truth, and the ontology in [`docs/`](docs) is the public specification: every contribution must respect it.
+ANOMANDER is built with [Gentle AI](https://github.com/Gentleman-Programming/gentle-ai) and its Organic Driven Development (ODD) workflow. The [PRD](PRD.md) is the source of truth, and the ontology in [`docs/`](docs) is the public specification: every contribution must respect it. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Workflow
 
