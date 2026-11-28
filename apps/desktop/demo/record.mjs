@@ -256,7 +256,11 @@ const startFfmpeg = (file) => {
     new Promise((resolve, reject) => {
       ffmpeg.stdin.write(frame, (error) => (error ? reject(error) : resolve()));
     });
-  return { write, end: () => (ffmpeg.stdin.end(), closed) };
+  const end = () => {
+    ffmpeg.stdin.end();
+    return closed;
+  };
+  return { write, end };
 };
 
 const main = async () => {

@@ -54,11 +54,6 @@
   border-radius: 0;
 }
 
-.still #beat,
-.still #speed {
-  display: none;
-}
-
 html,
 body {
   margin: 0;
@@ -73,6 +68,7 @@ body {
 }
 
 [hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: `hidden` must win over the `display` each window's own rule sets by id. */
   display: none !important;
 }
 
@@ -174,17 +170,18 @@ body {
   height: 20px;
 }
 
-#tray > * {
-  grid-area: 1 / 1;
-  transition: opacity 200ms var(--ease-out);
-}
-
 .tray-wave {
   display: flex;
   align-items: center;
   gap: 2px;
   height: 14px;
   opacity: 0;
+}
+
+#tray > .tray-mark,
+#tray > .tray-wave {
+  grid-area: 1 / 1;
+  transition: opacity 200ms var(--ease-out);
 }
 
 .tray-wave i {
@@ -337,7 +334,7 @@ body {
   gap: 8px;
 }
 
-.lights i {
+.win .lights i {
   width: 12px;
   height: 12px;
   border-radius: 50%;
@@ -731,6 +728,12 @@ body {
   opacity: 1;
 }
 
+/* A capture is the screen alone: no caption card, no speed badge. */
+.still #beat,
+.still #speed {
+  display: none;
+}
+
 /* ---------- The mark on the bare wallpaper: the first shot and the last ---------- */
 
 .card {
@@ -830,6 +833,6 @@ body {
   color: rgb(255 255 255 / 0.62);
 }
 
-.card[data-in="true"] .fine {
+#end-card[data-in="true"] .fine {
   transition-delay: 900ms;
 }
