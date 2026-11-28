@@ -92,8 +92,19 @@ const clockShim = () => {
   };
   window.cancelAnimationFrame = (id) => void frames.delete(id);
   performance.now = () => now;
+  // 9:41 on the stage's menu bar, in the zone the recording runs in. `new Date()` follows the
+  // page's clock too, so the times under the messages are the film's, not the recording's.
   const epoch = Date.UTC(2026, 10, 24, 8, 41, 0);
-  Date.now = () => epoch + now;
+  const RealDate = Date;
+  window.Date = class extends RealDate {
+    constructor(...args) {
+      if (args.length === 0) super(epoch + now);
+      else super(...args);
+    }
+    static now() {
+      return epoch + now;
+    }
+  };
 
   const run = (callback, ...args) => {
     try {
@@ -264,6 +275,7 @@ const main = async () => {
       deviceScaleFactor: 1,
       colorScheme: 'light',
       locale: 'en-US',
+      timezoneId: 'Europe/Madrid',
       reducedMotion: 'no-preference',
     };
 
