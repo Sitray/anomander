@@ -15,8 +15,6 @@ export interface StageHooks {
   notify(text: string): void;
   /** Where a control of the mail app is on the screen, from 0 to 1000 across it. */
   pointOf(target: TargetName): { x: number; y: number };
-  /** `connect_subscription`: the browser opens on the account's sign-in page; resolves once signed in. */
-  signIn(account: string): Promise<void>;
 }
 
 declare global {

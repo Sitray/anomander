@@ -11,7 +11,17 @@ import '../src/locale.ts';
 import { type ComputerAction, strings as said } from '@anomander/protocol';
 import type { NoticeState } from '../src/notch/notice.ts';
 import { strings } from '../src/strings.ts';
-import { MAIL, MODEL, NOTION, SAID, SERVER, TARGETS, type TargetName } from './fake-data.ts';
+import {
+  EXPENSES,
+  MAIL,
+  MODEL,
+  NOTION,
+  SAID,
+  SERVER,
+  TARGETS,
+  type TargetName,
+  WEB,
+} from './fake-data.ts';
 import type { StageHooks } from './stage-hooks.ts';
 
 declare global {
@@ -39,7 +49,9 @@ const SCREEN = { width: 1440, height: 810 };
 const VIEW = stillAsked === null ? { width: 1808, height: 968 } : { width: 1920, height: 1080 };
 const BAR = 36;
 const TITLE_BAR = 28;
+/** The app's window; the principal widens it for the month of expenses. */
 const APP = { width: 440, height: 600 };
+const WIDE = 680;
 
 const $ = <T extends HTMLElement>(selector: string): T => {
   const found = document.querySelector<T>(selector);
@@ -144,6 +156,22 @@ const showApp = async (): Promise<void> => {
   appWindow.style.visibility = 'visible';
   const at = appAt;
   await tween(320, (t) => placeApp(at, mix(0.965, 1, t), t), ease.out);
+};
+
+/** The principal drags the window's right edge until it is `width` points wide. */
+const resizeApp = async (width: number): Promise<void> => {
+  const edge = () => ({ x: appAt.x + APP.width - 2, y: appAt.y + 330 });
+  await movePointer(edge());
+  cursor.dataset.down = 'true';
+  await wait(120);
+  const from = APP.width;
+  await tween(560, (t) => {
+    APP.width = mix(from, width, t);
+    appWindow.style.width = `${APP.width}px`;
+    appFrame.style.width = `${APP.width}px`;
+    placePointer(edge());
+  });
+  cursor.dataset.down = 'false';
 };
 
 /** The principal clicks another window: the chat stays on screen, out of focus. */
@@ -290,24 +318,16 @@ const type = async (field: Typed, text: string, pace = 1): Promise<void> => {
   for (let length = 1; length <= text.length; length += 1) {
     setField(field, before + text.slice(0, length));
     const typed = text[length - 1] ?? '';
-    const pause = typed === ' ' || typed === '\n' ? 60 : /[,.:?¿]/.test(typed) ? 120 : 32;
+    const pause = typed === ' ' || typed === '\n' ? 60 : /[,.:?]/.test(typed) ? 120 : 32;
     await wait((pause + random() * 40) * pace);
-  }
-};
-
-/** The principal holds the delete key until the field is empty. */
-const erase = async (field: Typed): Promise<void> => {
-  for (let length = field.value.length - 1; length >= 0; length -= 1) {
-    setField(field, field.value.slice(0, length));
-    await wait(26);
   }
 };
 
 /** The principal types `text` in the composer and presses Enter. */
 const say = async (text: string): Promise<void> => {
   const input = await composer();
-  await type(input, text);
-  await wait(380);
+  await type(input, text, 0.6);
+  await wait(320);
   input.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
   );
@@ -509,36 +529,7 @@ const notify: StageHooks['notify'] = (text) => {
   }, 6500);
 };
 
-// ---------- The browser a subscription login opens ----------
-
-const browser = $('#browser');
-
-const signIn = async (account: string): Promise<void> => {
-  $('#browser-account').textContent = account;
-  browser.dataset.step = '0';
-  browser.style.opacity = '0';
-  browser.hidden = false;
-  browser.dataset.front = 'true';
-  appWindow.dataset.front = 'false';
-  await tween(450, (t) => {
-    browser.style.opacity = String(t);
-    browser.style.transform = `scale(${mix(0.96, 1, t)})`;
-  });
-  await wait(900);
-  const button = $('#browser-continue');
-  await movePointer(centreOf(boxOnScreen(button)));
-  await press(() => undefined);
-  browser.dataset.step = '1';
-  await wait(1700);
-  await tween(380, (t) => {
-    browser.style.opacity = String(1 - t);
-  });
-  browser.hidden = true;
-  appWindow.dataset.front = 'true';
-};
-
 window.demoStage = {
-  signIn,
   capture: async (keepHidden) => {
     // A beat to read what the daemon announced before the app gets out of the way.
     await wait(800);
@@ -585,8 +576,6 @@ const closeUp = (y: number, zoom = 2): Shot => ({
 
 /** Both windows of the task on the computer under the menu bar; the card sits under the mail. */
 const DESK: Shot = { fx: 727, fy: 0, zoom: 1.2, vx: VIEW.width / 2, vy: 0 };
-/** The browser of a subscription login, with the app's window beside it. */
-const SIGN_IN: Shot = { fx: 880, fy: 330, zoom: 1.3, vx: 1120, vy: VIEW.height / 2 };
 /** The notch and what drops from it. */
 const NOTCH: Shot = { fx: 720, fy: 0, zoom: 3.4, vx: VIEW.width / 2, vy: 0 };
 /** The top of the screen from the notch to the notification in the corner. */
@@ -627,7 +616,7 @@ const film = async (): Promise<void> => {
   placePointer({ x: 640, y: 520 });
   await wait(250);
   titleCard.dataset.in = 'true';
-  await wait(2500);
+  await wait(2000);
   titleCard.dataset.in = 'false';
   await wait(500);
   titleCard.hidden = true;
@@ -641,68 +630,56 @@ const film = async (): Promise<void> => {
   await say(SAID.expense);
   await nextAnswer(0, 'the expense');
   await moveCamera(closeUp(250), 800);
-  await wait(1500);
+  await wait(1200);
 
-  // 3. A subscription: ChatGPT, signed in to in the browser, no API key.
-  scene('subscription');
-  void tell('Subscriptions', 'Use your ChatGPT plan.', 'No API key needed.');
+  // 3. Expenses: the month the expense just went into, and how each one is known.
+  scene('expenses');
+  void tell('Expenses', 'Your month,', 'at a glance.');
   void moveCamera(whole(), 800);
   await clickInApp(
-    await until(
-      () => inApp(`button[aria-label="${strings.status.openSubscriptions}"]`),
-      'the subscriptions',
-    ),
+    await until(() => inApp(`button[aria-label="${strings.status.openExpenses}"]`), 'the expenses'),
   );
-  const chatGpt = await until(
-    () => inApp(`button[aria-label="${strings.subscriptions.connectFor('ChatGPT')}"]`),
-    'the accounts',
-  );
-  await moveCamera(closeUp(down(chatGpt) - 60, 1.8), 800);
-  await wait(700);
-  await clickInApp(chatGpt, 220);
-  await until(() => !browser.hidden, 'the browser');
-  void tell('Subscriptions', 'You sign in', 'in your own browser.');
-  await moveCamera(SIGN_IN, 900);
-  await until(() => browser.hidden, 'the sign-in');
-  const connectedRow = await until(
-    () => inApp(`button[aria-label="${strings.subscriptions.disconnectFor('ChatGPT')}"]`),
-    'the connected account',
-  );
-  await moveCamera(closeUp(down(connectedRow) + 30, 1.8), 800);
-  await wait(1600);
-  void moveCamera(whole(), 800);
-  await wait(300);
+  const total = await until(() => inApp('.expenses-table tfoot'), 'the month');
+  if (appDocument().querySelectorAll('.expenses-table tbody tr').length !== EXPENSES.rows.length) {
+    throw new Error('the month of expenses is not on screen');
+  }
+  // The table has six columns: the principal gives it room.
+  await resizeApp(WIDE);
+  void tell('Expenses', 'Each one says', 'how it knows.');
+  await moveCamera(whole(), 800);
+  await bring(total, 0.8);
+  await wait(2000);
+  await resizeApp(440);
+  void moveCamera(whole(), 700);
   await backToChat();
 
-  // 4. The model: changed in the setup, and the chat says which one answers.
+  // 4. The model: the setup names it and "Test" calls it once.
   scene('model');
-  void tell('Model', 'Pick your model.', 'Switch whenever you like.');
-  await moveCamera(closeUp(430), 800);
-  await wait(900);
-  void moveCamera(whole(), 800);
+  void tell('Model', `${MODEL.name} answers.`, 'Or any model you choose.');
   await clickInApp(
     await until(() => inApp(`button[aria-label="${strings.status.openSetup}"]`), 'the setup'),
   );
   const model = await until(() => fieldOf(strings.setup.model), 'the model');
+  if (model.value !== MODEL.id) throw new Error('the setup does not show the model');
   await wait(300);
-  await bring(model, 0.5);
-  void moveCamera(closeUp(down(model) + 20, 1.9), 800);
-  await clickInApp(model, 120);
-  await erase(model);
-  await wait(150);
-  await type(model, MODEL.next);
-  await wait(500);
-  await clickInApp(await until(() => inApp('.setup-actions .button.primary'), 'the save'), 200);
-  // Out of the way of the line the chat is about to show.
-  void movePointer({ x: appAt.x + 250, y: appAt.y + 330 });
-  const label = await until(() => {
-    const found = inApp('.composer-model');
-    return found?.textContent?.includes(MODEL.next) === true && found.offsetParent !== null
-      ? found
-      : null;
-  }, 'the model under the composer');
-  await moveCamera(closeUp(down(label) - 150), 800);
-  await wait(1700);
+  await moveCamera(closeUp(down(model) + 40, 1.9), 800);
+  await wait(700);
+  const probe = await until(() => inApp('.probe-row .button'), 'the test');
+  await bring(probe, 0.55);
+  void moveCamera(closeUp(down(probe) - 40, 1.9), 600);
+  await clickInApp(probe, 200);
+  await until(
+    () => inApp('.probe-result')?.textContent === strings.setup.probeOutcome.ok,
+    'the model to answer',
+  );
+  await wait(1300);
+  void moveCamera(whole(), 800);
+  await wait(300);
+  await backToChat();
+  // The chat names the model under the composer, in every scene.
+  if (inApp('.composer-model')?.textContent?.includes(MODEL.id) !== true) {
+    throw new Error('the chat does not name the model');
+  }
 
   // 5. Connections: Notion, with one press.
   scene('connections');
@@ -718,7 +695,7 @@ const film = async (): Promise<void> => {
     () => inApp(`button[aria-label="${strings.connections.connectFor('Notion')}"]`),
     'the cards',
   );
-  await wait(900);
+  await wait(500);
   await clickInApp(connect, 220);
   await wait(500);
   void tell('Connections', 'You grant access', 'in your own browser.');
@@ -726,34 +703,62 @@ const film = async (): Promise<void> => {
   const connected = await until(() => inApp('.connector-state'), 'the connection');
   speed(1);
   await moveCamera(closeUp(down(connected.closest('.connector') ?? connected) + 40), 800);
-  await wait(1400);
+  await wait(1100);
   void moveCamera(whole(), 800);
   await wait(300);
   await backToChat();
 
-  // 6. A task with the connection: the call waits for the principal's OK.
+  // 6. A task with the connection: the call waits for the principal, who allows that tool for good.
   scene('notion');
   void tell('With your permission', 'Every tool call', 'waits for your OK.');
   let answers = botMessages().length;
   await say(SAID.notion);
   await nextAnswer(answers, 'the call');
   await wait(250);
-  const allow = await until(() => lastChoice(said.connectionAllow()), 'the allow button');
-  await moveCamera(closeUp(down(allow) - 60), 800);
-  await wait(1100);
+  const always = await until(
+    () => lastChoice(said.connectionAllowAlways()),
+    'the always-allow button',
+  );
+  await moveCamera(closeUp(down(always) - 60), 800);
+  await wait(1000);
+  void tell('Always allow', 'Trust a tool once,', 'and it stops asking.');
+  await wait(800);
   answers = botMessages().length;
-  await clickInApp(allow, 200);
+  await clickInApp(always, 200);
   const found = await nextAnswer(answers, 'the answer');
   await wait(200);
   await moveCamera(closeUp(down(found) - 20), 700);
-  await wait(2100);
+  await wait(1600);
   if (!found.textContent?.includes(NOTION.answer.slice(0, 12))) {
     throw new Error('the answer of the connection is not on screen');
   }
 
-  // 7. A server of one's own, by hand, under "Advanced".
+  // 7. The web search, offered by the chat when a request needs it: one press, and it asks again.
+  scene('web');
+  void tell('Web search', 'Needs the web?', 'Add search in one click.');
+  answers = botMessages().length;
+  await say(SAID.web);
+  await nextAnswer(answers, 'the offer');
+  const addSearch = await until(() => inApp<HTMLButtonElement>('.offer .button'), 'the offer');
+  await wait(200);
+  await moveCamera(closeUp(down(addSearch) - 70), 700);
+  await wait(1200);
+  await clickInApp(addSearch, 200);
+  speed(2);
+  // The daemon starts again with the connection, and the chat asks the same thing by itself.
+  const searched = await until(
+    () => botMessages().find((message) => message.textContent?.includes(WEB.answer)),
+    'the answer from the web',
+  );
+  speed(1);
+  await wait(200);
+  await moveCamera(closeUp(down(searched) - 40), 700);
+  await wait(1700);
+
+  // 8. Connections again: the tool allowed for good, with its way back (DK-24 AC3), and under
+  // "Advanced" the form for a server of one's own.
   scene('mcp');
-  void tell('MCP', 'Bring your own', 'MCP server.');
+  void tell('Always allow', 'Change your mind?', 'Remove it here.');
   void moveCamera(whole(), 800);
   await clickInApp(
     await until(
@@ -761,66 +766,27 @@ const film = async (): Promise<void> => {
       'the connections',
     ),
   );
-  const advanced = await until(() => inApp('button.disclosure'), 'Avanzado');
-  await wait(300);
-  await bring(advanced, 0.6);
+  const granted = await until(() => inApp('.server-grants'), 'the tool allowed always');
+  if (!granted.textContent?.includes(NOTION.tool)) {
+    throw new Error('the tool allowed always is not listed');
+  }
+  await bring(granted, 0.45);
+  await moveCamera(closeUp(down(granted) + 20, 1.9), 800);
+  await wait(1300);
+  void tell('MCP', 'Bring your own', 'MCP server.');
+  const advanced = await until(() => inApp('button.disclosure'), 'Advanced');
   await clickInApp(advanced, 200);
-  const add = await until(() => inApp('.advanced-body .button'), 'Añadir servidor');
+  const add = await until(() => inApp('.advanced-body .button'), 'Add server');
   await bring(add, 0.6);
-  await wait(500);
+  await wait(300);
   await clickInApp(add, 200);
   const name = await until(() => fieldOf(strings.connections.name), 'the form');
-  await moveCamera(whole(1.6), 600);
-  speed(2);
+  void moveCamera(whole(1.6), 700);
   await fill(name, SERVER.name);
-  await fill(
-    await until(() => fieldOf(strings.connections.command), 'the command'),
-    SERVER.command,
-  );
-  await fill(
-    await until(() => fieldOf(strings.connections.args), 'the arguments'),
-    SERVER.args.join('\n'),
-  );
-  void tell('MCP', 'Its keys stay', 'in your Mac’s keychain.');
-  const keyName = await until(() => inApp<HTMLInputElement>('input[id$="-value-name"]'), 'a key');
-  await fill(keyName, SERVER.key);
-  await fill(
-    await until(() => inApp<HTMLInputElement>('input[id$="-value"]'), 'its value'),
-    SERVER.secret,
-  );
-  await clickInApp(await until(() => inApp('.key-add-row .button'), 'Añadir'), 120);
-  await wait(500);
-  void tell('Read-only', 'You choose', 'which tools only read.');
-  const readOnly = await until(() => fieldOf(strings.connections.readOnly), 'the read-only tools');
-  await fill(readOnly, SERVER.readOnly.join('\n'));
-  await wait(700);
-  speed(1);
-  await clickInApp(await until(() => inApp('.setup-actions .button.primary'), 'Guardar'), 220);
-  const listed = await until(
-    () =>
-      [...appDocument().querySelectorAll<HTMLElement>('.servers .key-name')].find(
-        (row) => row.textContent === SERVER.name,
-      ),
-    'the server in the list',
-  );
-  await wait(200);
-  await bring(listed, 0.5);
-  void tell('MCP', 'Your server,', 'ready to use.');
-  await moveCamera(closeUp(down(listed)), 800);
-  await wait(1700);
-  void moveCamera(whole(), 800);
+  await wait(800);
+  void moveCamera(whole(), 700);
   await wait(300);
   await backToChat();
-
-  // 8. Its tool, used from the chat: one marked read-only does not ask.
-  scene('mcp-chat');
-  void tell('Read-only', 'Read-only tools', 'just answer.');
-  answers = botMessages().length;
-  await say(SAID.invoices);
-  const invoices = await nextAnswer(answers, 'the invoices');
-  await wait(200);
-  await moveCamera(closeUp(down(invoices) - 20), 700);
-  await wait(2300);
 
   // 9. A task on the computer: routine steps go, the step of care waits.
   scene('computer');
@@ -840,6 +806,7 @@ const film = async (): Promise<void> => {
   // The app goes away and the routine steps run; it comes back with the step of care.
   await until(() => !appInFront, 'the app to get out of the way');
   void tell('Computer control', 'It moves the pointer', 'and types, like you.');
+  speed(2);
   const desk = boxOnScreen(mail);
   void moveCamera(
     {
@@ -855,7 +822,8 @@ const film = async (): Promise<void> => {
     () => appInFront && lastChoice(strings.chat.computerAllow),
     'the step of care',
   );
-  await wait(500);
+  speed(1);
+  await wait(400);
   void tell('Careful steps', 'Before it sends,', 'it asks.');
   await moveCamera(
     {
@@ -868,7 +836,7 @@ const film = async (): Promise<void> => {
     },
     1000,
   );
-  await wait(1900);
+  await wait(1200);
   await clickInApp(care, 240);
   await wait(250);
   let dropped = false;
@@ -884,7 +852,7 @@ const film = async (): Promise<void> => {
   void tell('Done', 'When it’s finished,', 'it tells you.');
   await moveCamera(NOTCH, 950);
   await until(() => dropped, 'the end of the task');
-  await wait(2700);
+  await wait(1900);
 
   // 11. Behind the chat's back: the principal asks and goes back to the mail; the answer comes as a
   // notification, and the notch says it is over.
@@ -904,7 +872,7 @@ const film = async (): Promise<void> => {
   await moveCamera(TOP, 1100);
   await until(() => notified, 'the notification');
   void tell('Notifications', 'The answer', 'comes to you.');
-  await wait(4200);
+  await wait(2700);
 
   // 12. The bare wallpaper again, the mark and one line.
   scene('end');
@@ -914,7 +882,7 @@ const film = async (): Promise<void> => {
   endCard.hidden = false;
   void endCard.offsetWidth;
   endCard.dataset.in = 'true';
-  await wait(3600);
+  await wait(3000);
   window.__demoDone = true;
 };
 
