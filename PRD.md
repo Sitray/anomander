@@ -246,7 +246,7 @@ A message stating an amount registers a declared expense. The processor interpre
 - AC2: Registering what the principal declared is authorized by the principal's own message; no permission lookup is required for the amount.
 - AC3: If the category comes from a policy or the principal states it, `category_basis` is `'policy'` or `'declared'`; otherwise it is `'inferred'` and the category must be one of the existing categories or `NULL`.
 - AC4: The reply follows string S-1 (or S-2 when there is no merchant), phrased as in R-21.
-- AC5: Amounts written as `23`, `23,40`, `23.40`, `23€`, `23 €` and `€23` are understood. These forms are the contract test cases for the text interpreter (recorded responses) and the inputs of the AC6 check.
+- AC5: Amounts written as `23`, `23,40`, `23.40`, `23€`, `23 €` and `€23` are understood, and so are amounts grouped in thousands with a dot, a comma or a space, with the other mark before the decimals: `1.200`, `1,200`, `1 200`, `1.200,50` and `1,200.50`. These forms are the contract test cases for the text interpreter (recorded responses) and the inputs of the AC6 check.
 - AC6: The processor returns the amount, and optionally the merchant, date and category, as inferences. Code accepts the amount only if it equals one of the amounts written literally in the message, normalized with the AC5 forms. Otherwise no expense is created and the reply is S-16.
 - AC7: The date is today in `TZ` unless the message names another one ("ayer", "el lunes"), which the processor infers. A date later than today is rejected as in R-4 AC2: no expense is created and the reply is S-21.
 

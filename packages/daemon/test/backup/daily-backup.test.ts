@@ -53,7 +53,7 @@ describe('the daily backup', () => {
     const copies = dailyCopies();
     expect(copies).toEqual(['anomander.db.backup-daily-20261124T030000Z']);
     const path = join(scratch, copies[0] ?? '');
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
     const copy = new Database(path, { readonly: true });
     expect(copy.prepare('SELECT value FROM marker').pluck().get()).toBe('kept');
     copy.close();
@@ -130,8 +130,9 @@ describe('the daily backup', () => {
     expect(dailyCopies()).toEqual(real);
   });
 
-  // B54: root writes into a folder of mode 500 anyway, so there this copy would not fail.
-  it.skipIf(process.getuid?.() === 0)(
+  // B54: root writes into a folder of mode 500 anyway, so there this copy would not fail; on
+  // Windows a folder's mode bits do not stop a write at all (the next test fails a copy there).
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'logs a failed copy without its path, leaves nothing behind and copies at the next run',
     async () => {
       const logger = quietLogger();

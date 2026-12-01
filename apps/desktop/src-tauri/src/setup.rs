@@ -116,13 +116,14 @@ fn is_currency(value: &str) -> bool {
     value.len() == 3 && value.bytes().all(|byte| byte.is_ascii_uppercase())
 }
 
-/// The currencies the window's and the daemon's `Intl` write without two decimals (none, as
-/// `JPY`, or three, as `BHD`). Amounts are kept in hundredths, so none of them can be chosen.
-/// `test/setup-currencies.test.ts` checks the list against `Intl` (B74).
+/// The currencies written without two decimals (none, as `JPY`, or three, as `BHD`): amounts are
+/// kept in hundredths, so none of them can be chosen. The same list as `WITHOUT_CENTS` in
+/// `packages/protocol/src/money.ts`, which the window and the daemon use;
+/// `test/setup-currencies.test.ts` checks the two are equal (B74).
 const WITHOUT_CENTS: &[&str] = &[
     "AFN", "ALL", "BHD", "BIF", "CLP", "COP", "DJF", "GNF", "HUF", "IDR", "IQD", "IRR", "ISK",
-    "JOD", "JPY", "KMF", "KPW", "KRW", "KWD", "LAK", "LBP", "LYD", "MGA", "MMK", "OMR", "PYG",
-    "RWF", "SLL", "SOS", "SYP", "TND", "UGX", "VND", "VUV", "XAF", "XOF", "XPF", "YER",
+    "JOD", "JPY", "KMF", "KPW", "KRW", "KWD", "LAK", "LBP", "LYD", "MGA", "MMK", "OMR", "PKR",
+    "PYG", "RWF", "SLL", "SOS", "SYP", "TND", "UGX", "VND", "VUV", "XAF", "XOF", "XPF", "YER",
 ];
 
 /// A trimmed value, `None` when empty.

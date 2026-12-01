@@ -79,8 +79,8 @@ jobs:
         with:
           toolchain: stable
 
-      # The release is the only Windows run while CI is paused (B44): the tests that run on Windows
-      # alone run here, before anything is built or uploaded. A failure leaves the draft empty.
+      # The tests run again on the tagged commit, on Windows, before anything is built or uploaded.
+      # A failure leaves the draft empty.
       - name: pnpm test
         run: pnpm test
 
@@ -94,6 +94,11 @@ jobs:
       - name: tauri build (release, unsigned NSIS installer)
         working-directory: apps/desktop
         run: pnpm tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json
+
+      # The exe must carry the manifest `build.rs` embeds, or the installed app cannot start.
+      - name: the app carries its Windows manifest
+        shell: pwsh
+        run: ./scripts/check-windows-manifest.ps1 apps/desktop/src-tauri/target/release
 
       - name: upload the installer and its SHA-256
         working-directory: apps/desktop/src-tauri/target/release/bundle/nsis

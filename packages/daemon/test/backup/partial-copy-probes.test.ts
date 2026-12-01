@@ -57,6 +57,6 @@ describe('verifier probes: .partial backups (B54)', () => {
     const daily = names().filter((n) => n.startsWith('anomander.db.backup-daily-'));
     expect(daily).toHaveLength(7);
     expect(daily.some((n) => n.endsWith('.partial'))).toBe(false);
-    expect(statSync(second).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(second).mode & 0o777).toBe(0o600);
   });
 });
