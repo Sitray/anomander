@@ -21,6 +21,7 @@ pub mod screen;
 pub mod secure_store;
 pub mod setup;
 pub mod shell;
+pub mod single_instance;
 pub mod snapshot;
 pub mod tray;
 
@@ -740,6 +741,8 @@ pub fn run() {
     let locale = locale::system();
     locale::choose(locale);
     let app = tauri::Builder::default()
+        // S6: first, as the plugin requires: a second launch shows this one's chat and exits.
+        .plugin(single_instance::plugin())
         .plugin(locale::plugin(locale))
         .plugin(platform::plugin())
         .plugin(tauri_plugin_notification::init())

@@ -14,6 +14,12 @@ click opens the chat and the right button the menu. With no notch or menu bar, t
 the top centre of the main screen's work area (`data-floating` in `src/notch/`). Build and run it
 as the root README's "Run the app on Windows" says.
 
+One ANOMANDER runs at a time (`src-tauri/src/single_instance.rs`): opened again, from the Start
+menu or a shortcut, the new launch exits before it starts anything and the running app shows its
+chat. On macOS the system does the same for a Dock or Finder launch. The daemon keeps its own lock
+on the data folder: a second daemon on the same data (one from Docker, say) still stops with "Ya
+hay otro ANOMANDER abierto con estos mismos datos".
+
 This file covers the window. The two halves meet in `src/shell.ts`: every command and event they
 exchange, mirrored by the Rust side. Change both together.
 

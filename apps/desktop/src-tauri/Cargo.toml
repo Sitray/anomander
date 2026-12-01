@@ -26,6 +26,8 @@ tauri-plugin-clipboard-manager = "=2.5.0"
 tauri-plugin-dialog = "=2.8.4"
 # DK-20: the hotkey that opens the chat from any app, registered by the shell only (no window may).
 tauri-plugin-global-shortcut = "=2.4.1"
+# S6: one ANOMANDER per user; a second launch shows the running app's chat (`single_instance.rs`).
+tauri-plugin-single-instance = "=2.5.5"
 getrandom = "0.4"
 # T1b: the careful words compare as the daemon's do (NFKD, without marks). Both were already in
 # the build, through `url`.
