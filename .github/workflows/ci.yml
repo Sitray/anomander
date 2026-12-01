@@ -171,6 +171,25 @@ jobs:
         working-directory: apps/desktop
         run: pnpm tauri build --debug --ci --bundles nsis
 
+      # The app's exe must carry the Common Controls v6 manifest that `build.rs` embeds
+      # (`windows.manifest`): without it the app cannot start on Windows
+      # (STATUS_ENTRYPOINT_NOT_FOUND), and a build alone never runs the exe.
+      - name: the app carries its Windows manifest
+        working-directory: apps/desktop/src-tauri
+        shell: pwsh
+        run: |
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $mt) { throw 'mt.exe not found in the Windows SDK' }
+          $exes = Get-ChildItem target\debug\*.exe | Where-Object { $_.Name -in 'anomander-desktop.exe', 'ANOMANDER.exe' }
+          if (-not $exes) { Get-ChildItem target\debug\*.exe; throw 'no app exe in target\debug' }
+          foreach ($exe in $exes) {
+            & $mt.FullName -nologo "-inputresource:$($exe.FullName);#1" -out:manifest.xml
+            if ($LASTEXITCODE -ne 0) { throw "$($exe.Name) has no manifest" }
+            if (-not (Select-String -Path manifest.xml -Pattern 'Microsoft.Windows.Common-Controls' -Quiet)) { throw "$($exe.Name) lacks Common Controls v6" }
+            Write-Output "$($exe.Name): Common Controls v6 manifest present"
+            Remove-Item manifest.xml
+          }
+
   # The daemon's container image (Dockerfile, used by compose.yaml) still builds and starts.
   # Nothing is pushed.
   docker:
