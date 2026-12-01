@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>ANOMANDER</title>
+  <!-- The app icon on Apple's grid: an 824 px tile inside 1024. Source of icon.png and icon.icns. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#1E1F24"/>
+  <g transform="translate(240 240) scale(34)">
+    <path fill="#EBE6DC" d="M12.75 6.78A5.9 5.9 0 1 0 12.13 9.48A1.88 1.88 0 0 0 9.85 9.34A3.9 3.9 0 1 1 10.72 6.38A4.52 4.52 0 0 1 12.75 6.78Z"/>
+    <path fill="#D47A3A" d="M7.47 13.14A4.1 4.1 0 1 0 6.84 10.33A3.48 3.48 0 0 0 9.03 9.56A2.3 2.3 0 1 1 9.39 12.64A6.32 6.32 0 0 1 7.47 13.14Z"/>
+  </g>
+</svg>
