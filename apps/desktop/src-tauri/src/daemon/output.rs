@@ -1,5 +1,5 @@
 // What the shell reads from the daemon's output: the line that says the local channel listens
-// (DK-3), the one that says a saved model is gone (S1 of the 0.2 audit), and the last error line,
+// (DK-3), the one that says a saved model is gone (DK-23 AC6), and the last error line,
 // which the window shows without any secret (DK-1 AC2).
 
 /// The line `main.ts` logs once the local channel listens; it carries the address, never the token.

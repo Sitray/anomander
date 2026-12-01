@@ -70,7 +70,7 @@ export interface ChatClientOptions {
    */
   onLoginWaiting?: (waiting: boolean) => void;
   /**
-   * S1 (0.2 audit): the models the setup names that pi-ai's catalogue lacks, as the daemon says
+   * DK-23 AC6: the models the setup names that pi-ai's catalogue lacks, as the daemon says
    * when the connection opens. Empty whenever the connection is not open: the daemon says it
    * again on the next one.
    */
@@ -435,7 +435,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     if (next === state) return;
     // B81: what the daemon said of a waiting login holds only while its connection is open.
     if (state === 'open') onLoginWaiting?.(false);
-    // S1: and so what it said of its models.
+    // DK-23 AC6: and so what it said of its models.
     if (state === 'open') onModelsUnavailable?.([]);
     state = next;
     onConnection(next);

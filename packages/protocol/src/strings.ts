@@ -497,7 +497,7 @@ const es = {
     '- El modelo y el modelo de visión (ANOMANDER_MODEL y ANOMANDER_VISION_MODEL en el .env).',
   /**
    * S-72. `variable` is `ANOMANDER_MODEL` or `ANOMANDER_VISION_MODEL`. Also a model pi-ai's
-   * catalogue dropped after it was saved (S1 of the 0.2 audit).
+   * catalogue dropped after it was saved (DK-23 AC6).
    */
   setupModelUnknown: (variable: string, model: string) =>
     `- Otro modelo en ${variable}: ${model} ya no está disponible o no existe.`,

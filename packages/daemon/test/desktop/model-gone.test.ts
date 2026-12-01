@@ -14,7 +14,7 @@ import type { SetupGap } from '../../src/setup/setup-guide.ts';
 import { applyMigrations, openDatabase } from '../../src/store/database.ts';
 import { createReminder } from '../../src/store/reminders.ts';
 
-// S1 (model gone): the saved model left pi-ai's catalogue, as `openai/o3-mini` did in pi-ai 1.7.
+// DK-23 AC6 (model gone): the saved model left pi-ai's catalogue, as `openai/o3-mini` did in pi-ai 1.7.
 // The daemon still opens the store and runs what needs no model: the migrations, the reminders,
 // the read views, the jobs. Every turn answers the guide, which says the model is gone; the app
 // is told on every connection, so the window does not say all is well; a probe says
@@ -146,7 +146,7 @@ const query = <T>(sql: string): T[] => {
   }
 };
 
-describe('S1: a saved model pi-ai no longer lists', () => {
+describe('DK-23 AC6: a saved model pi-ai no longer lists', () => {
   it('opens the store, runs the migrations and the jobs that need no model', async () => {
     const db = openDatabase(dbPath);
     applyMigrations(db);

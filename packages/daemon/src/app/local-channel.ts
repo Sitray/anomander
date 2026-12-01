@@ -36,7 +36,7 @@ export const startChannel = (
   aiUsage?: () => { calls: number; limit: number },
   /** DK-22: an app connected, so what waited for a door can go out. */
   onConnected?: () => void,
-  /** S1 (0.2 audit): the models the setup names that pi-ai's catalogue lacks. */
+  /** DK-23 AC6: the models the setup names that pi-ai's catalogue lacks. */
   unavailableModels?: readonly string[],
 ): LocalChannel | undefined =>
   config.localToken === undefined

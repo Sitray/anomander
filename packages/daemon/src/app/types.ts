@@ -30,7 +30,7 @@ export interface AnomanderDeps<M> {
    */
   setupGaps?: () => Promise<readonly SetupGap[]>;
   /**
-   * S1 (0.2 audit): the `model_unknown` gaps `resolveModels` found: a model `.env` names is not in
+   * DK-23 AC6: the `model_unknown` gaps `resolveModels` found: a model `.env` names is not in
    * pi-ai's catalogue, so `model` or `visionModel` may be `undefined`. The store, the read views
    * and the jobs that need no model run as ever; every turn answers the guide (before the
    * connection gaps), a probe answers `model_unknown`, the app is told on every connection, and a

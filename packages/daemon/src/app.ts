@@ -47,7 +47,7 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
     check === undefined
       ? async (): Promise<readonly SetupGap[]> => []
       : cachedSetupGaps({ check, now: () => now().getTime(), logger });
-  // S1: a model the catalogue lacks is a gap for the daemon's whole life, before any other.
+  // DK-23 AC6: a model the catalogue lacks is a gap for the daemon's whole life, before any other.
   const setupGaps =
     modelGaps.length === 0
       ? connectionGaps
@@ -69,7 +69,7 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
   })();
   // B52: the path may name the principal (§16), so the log leaves it out.
   logger.info(`anomander store ready (${applied} migrations applied)`);
-  // S1 (0.2 audit): the desktop app's shell reads this line (`src-tauri/src/daemon/output.rs`), so
+  // DK-23 AC6: the desktop app's shell reads this line (`src-tauri/src/daemon/output.rs`), so
   // its menu never says ANOMANDER is running as ever. Before the local channel listens.
   if (unavailableModels.length > 0) {
     logger.info(`anomander models unavailable: ${unavailableModels.join(' ')}`);
@@ -223,7 +223,7 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
     now,
     notify,
     logger,
-    // S1: without its model a queued receipt is not read (which would lose it as unreadable): it
+    // DK-23 AC6: without its model a queued receipt is not read (which would lose it as unreadable): it
     // waits, as when the budget still refuses, until a restart brings a model.
     readQueued: modelGaps.length === 0 ? receipts.readQueued : async () => null,
     reachable,
@@ -279,7 +279,7 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
         job().catch((error: unknown) => logger.error('scheduled job failed', { job: name, error }));
       }
     },
-    // S1: the window says the saved model is gone, instead of that all is well.
+    // DK-23 AC6: the window says the saved model is gone, instead of that all is well.
     unavailableModels,
   );
   if (localChannel !== undefined) app = localChannel;

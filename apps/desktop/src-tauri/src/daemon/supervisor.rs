@@ -151,7 +151,7 @@ struct Running {
     stdout_done: Flag,
     /// The last non-empty stderr line, already redacted.
     last_error: Mutex<Option<String>>,
-    /// S1 (0.2 audit): this daemon said a saved model is not in pi-ai's catalogue.
+    /// DK-23 AC6: this daemon said a saved model is not in pi-ai's catalogue.
     model_unavailable: AtomicBool,
     /// Windows: the child and what it starts, ended together. `None` if the job could not be
     /// made: then a kill reaches the child alone.
@@ -600,7 +600,7 @@ impl Inner {
         (self.notify)(update);
     }
 
-    /// S1 (0.2 audit): the daemon said a saved model is gone. Once it listens, it runs with
+    /// DK-23 AC6: the daemon said a saved model is gone. Once it listens, it runs with
     /// `ModelUnavailable`; if it already does, the status says so now.
     fn model_unavailable(&self, running: &Arc<Running>) {
         running.model_unavailable.store(true, Ordering::SeqCst);
@@ -686,7 +686,7 @@ impl Inner {
 }
 
 impl Running {
-    /// What a running daemon's status says besides `Running`: S1, whether its model is gone.
+    /// What a running daemon's status says besides `Running`: whether its model is gone.
     fn running_reason(&self) -> Option<StopReason> {
         self.model_unavailable
             .load(Ordering::SeqCst)
@@ -808,7 +808,7 @@ fn as_strs(secrets: &[String]) -> Vec<&str> {
 mod tests {
     use super::*;
 
-    /// S1 (0.2 audit): the line `packages/daemon/src/app.ts` logs while a saved model is not in
+    /// DK-23 AC6: the line `packages/daemon/src/app.ts` logs while a saved model is not in
     /// pi-ai's catalogue, and the one `main.ts` logs once the local channel listens.
     const MODELS_GONE: &str = r#"echo "anomander models unavailable: openai/o3-mini""#;
     const LISTEN: &str =

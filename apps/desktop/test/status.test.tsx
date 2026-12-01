@@ -83,7 +83,7 @@ describe('wording and action', () => {
     }
   });
 
-  it('S1: running with a saved model pi-ai no longer lists, says so and leads to the setup', () => {
+  it('DK-23 AC6: running with a saved model pi-ai no longer lists, says so and leads to the setup', () => {
     const props = renderStatus(RUNNING, { unavailableModels: ['openai/o3-mini'] });
 
     expect(screen.getByRole('status').textContent).toBe(status.modelUnavailable);

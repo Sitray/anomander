@@ -52,7 +52,7 @@ export interface ModelProbeDeps<M> {
   budget: AiBudget;
   /**
    * The setup gaps (R-28 AC4): a provider without a key or a login is not called, nor a model
-   * pi-ai's catalogue lacks (S1 of the 0.2 audit).
+   * pi-ai's catalogue lacks (DK-23 AC6).
    */
   gaps: () => Promise<readonly SetupGap[]>;
   timeoutMs: number;
@@ -74,7 +74,7 @@ export const createModelProbe = <M>({
   const timed = withTimeout(complete, timeoutMs);
   const outcome = async (): Promise<ProbeOutcome> => {
     const found = await gaps();
-    // S1 (0.2 audit): a saved model pi-ai's catalogue lacks can be neither called nor checked.
+    // DK-23 AC6: a saved model pi-ai's catalogue lacks can be neither called nor checked.
     if (found.some((gap) => gap.kind === 'model_unknown')) return 'model_unknown';
     // B88: before the connection, as the setup's own model outcomes are: it is a choice of model,
     // and fixing it may change the provider (and so its connection). Data only: no call, nothing

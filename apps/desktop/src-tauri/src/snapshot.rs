@@ -27,7 +27,7 @@ pub enum StopReason {
     GaveUp,
     /// Stopped from the menu bar or the window.
     StoppedByPrincipal,
-    /// S1 (0.2 audit): only with `Running`. A model the setup names is not in pi-ai's catalogue
+    /// DK-23 AC6: only with `Running`. A model the setup names is not in pi-ai's catalogue
     /// (`anomander models unavailable: …` in the daemon's output): it keeps the store and the jobs
     /// that need no model, and answers every message with the setup guide.
     ModelUnavailable,

@@ -2,7 +2,7 @@
 // (R-15 AC1) and starts the store, the front doors (Telegram while it is configured, the desktop
 // app's local channel while `ANOMANDER_LOCAL_TOKEN` is set) and, while `ANOMANDER_API_TOKEN` is set,
 // the read API (RA-2), or the setup guide while `.env` leaves a model unset (R-28). A model `.env`
-// names that pi-ai's catalogue lacks (S1 of the 0.2 audit) keeps the store and every job that
+// names that pi-ai's catalogue lacks (DK-23 AC6) keeps the store and every job that
 // needs no model; only the turns answer the guide. pi-ai reads the stored logins from
 // `ANOMANDER_AUTH_PATH` on every request (R-15 AC3, R-27 AC5), or, under the desktop app, from
 // `ANOMANDER_AUTH_JSON` (DK-5 AC1).
@@ -126,7 +126,7 @@ const anomander = await orFail(
       });
     }
     return startAnomander(config, {
-      // S1: no turn reaches a model the catalogue lacks (`modelGaps`); should one, it fails as
+      // DK-23 AC6: no turn reaches a model the catalogue lacks (`modelGaps`); should one, it fails as
       // any other processor call does.
       complete: (target, context, signal) =>
         target === undefined

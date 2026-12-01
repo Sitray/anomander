@@ -45,7 +45,7 @@ export interface StatusBarProps {
   onToggleMemory?: () => void;
   onDismissError: () => void;
   /**
-   * S1 (0.2 audit): the models the running daemon says pi-ai's catalogue lacks, from its local
+   * DK-23 AC6: the models the running daemon says pi-ai's catalogue lacks, from its local
    * channel. Empty, or absent, while there is none.
    */
   unavailableModels?: readonly string[];

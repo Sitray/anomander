@@ -19,7 +19,7 @@ export type ResolvedModels<M> =
       ready: false;
       gaps: readonly SetupGap[];
       /**
-       * S1 (0.2 audit): both models are named, but pi-ai's catalogue lacks at least one (`gaps`
+       * DK-23 AC6: both models are named, but pi-ai's catalogue lacks at least one (`gaps`
        * are all `model_unknown`). What it still has is here, so the daemon can keep its store and
        * the jobs that need no model; absent while a model is unset, when only the guide runs.
        */
@@ -56,7 +56,7 @@ export const resolveModels = <M>(
   return { ready: true, model: text, visionModel: vision, providerIds };
 };
 
-/** S1 (0.2 audit): the models of `gaps` pi-ai's catalogue lacks, as the setup names them, once. */
+/** DK-23 AC6: the models of `gaps` pi-ai's catalogue lacks, as the setup names them, once. */
 export const unknownModels = (gaps: readonly SetupGap[]): string[] => [
   ...new Set(gaps.flatMap((gap) => (gap.kind === 'model_unknown' ? [gap.model] : []))),
 ];

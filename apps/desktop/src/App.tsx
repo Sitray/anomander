@@ -45,7 +45,7 @@ export function App() {
   useEffect(() => {
     if (notConfigured) setOpen('setup');
   }, [notConfigured]);
-  // S1 (0.2 audit): the daemon runs, but a model the setup names is not in pi-ai's catalogue: the
+  // DK-23 AC6: the daemon runs, but a model the setup names is not in pi-ai's catalogue: the
   // status says so, and the setup, where another is picked, opens by itself as above.
   const [unavailableModels, setUnavailableModels] = useState<readonly string[]>([]);
   const onModelsUnavailable = useCallback(

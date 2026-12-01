@@ -66,7 +66,7 @@ const es = {
     stopped: 'Parado',
     failing: 'Se ha cerrado',
     notConfigured: 'Falta configurarlo',
-    /** S1 (0.2 audit): it runs, but a model the setup names is not in pi-ai's catalogue. */
+    /** DK-23 AC6: it runs, but a model the setup names is not in pi-ai's catalogue. */
     modelUnavailable: 'Falta un modelo',
     modelUnavailableDetail: (models: readonly string[]) =>
       `El modelo guardado${models.length === 0 ? '' : ` (${models.join(', ')})`} ya no está disponible. Elige otro en Configuración. Mientras, solo sigue funcionando lo que no usa la IA, como los recordatorios.`,

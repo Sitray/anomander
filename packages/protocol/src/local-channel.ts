@@ -468,7 +468,7 @@ export interface ChatLoginWaiting {
 }
 
 /**
- * S1 (0.2 audit): pushed to a connection as it opens while a model the setup names is not in
+ * DK-23 AC6: pushed to a connection as it opens while a model the setup names is not in
  * pi-ai's catalogue (it was dropped after it was saved, or never existed). The daemon still keeps
  * the store and runs what needs no model; the chat answers every message with the guide.
  * Optional: a window that ignores it still gets the guide in the chat.

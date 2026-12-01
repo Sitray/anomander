@@ -755,7 +755,7 @@ and keep its secrets in the operating system instead of a text file.
     Telegram keeps S-71 to S-73. S-172 reads "- Otro modelo: {modelo} ya no está disponible o no
     existe. Elige otro en Configuración." (S-72 likewise, with its variable), since the model may
     be one pi-ai dropped after it was saved (AC6).
-  - AC6: a saved model pi-ai's catalogue no longer lists (S1 of the 0.2 audit, as pi-ai 1.7
+  - AC6: a saved model pi-ai's catalogue no longer lists (DK-23 AC6, as pi-ai 1.7
     dropped `openai/o3-mini`) never switches ANOMANDER off. The shell cannot tell, so it starts the
     daemon as usual; the daemon keeps the store, its migrations, the read API, the windows' views
     and every scheduled job that needs no model (PRD R-28 AC4), and answers every message with the

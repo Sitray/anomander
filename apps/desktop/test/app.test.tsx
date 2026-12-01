@@ -107,7 +107,7 @@ const open = async (snapshot: Snapshot) => {
 const setupHeading = () => screen.queryByRole('heading', { name: strings.setup.title });
 const composer = (): HTMLTextAreaElement => screen.getByLabelText(strings.chat.message);
 
-describe('S1: a saved model pi-ai no longer lists', () => {
+describe('DK-23 AC6: a saved model pi-ai no longer lists', () => {
   it('says the model is gone instead of running, asks for another, and forgets it with the connection', async () => {
     await open(runningSnapshot());
     const socket = FakeWebSocket.last;

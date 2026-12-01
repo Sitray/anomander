@@ -140,7 +140,7 @@ describe('main.ts without Telegram', () => {
     expect(existsSync(join(scratch, 'anomander.db'))).toBe(false);
   }, 20_000);
 
-  it('S1: with a saved model pi-ai no longer lists, opens the store and tells the app the model is gone', async () => {
+  it('DK-23 AC6: with a saved model pi-ai no longer lists, opens the store and tells the app the model is gone', async () => {
     const port = await freePort();
     const gone = 'openai/no-such-model-anymore';
     const models = { ANOMANDER_MODEL: gone, ANOMANDER_VISION_MODEL: gone };

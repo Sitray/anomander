@@ -147,7 +147,7 @@ export interface LocalChannelDeps {
    */
   probe?: () => Promise<ProbeOutcome>;
   /**
-   * S1 (0.2 audit): the models the setup names that pi-ai's catalogue lacks. While there is one,
+   * DK-23 AC6: the models the setup names that pi-ai's catalogue lacks. While there is one,
    * every connection is told as it opens, with a `models_unavailable`. Absent, there is none.
    */
   unavailableModels?: readonly string[];

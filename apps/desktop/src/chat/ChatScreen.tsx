@@ -58,7 +58,7 @@ export interface ChatScreenProps {
    */
   onAddWebSearch?: () => Promise<boolean>;
   /**
-   * S1 (0.2 audit): the models the setup names that the daemon says pi-ai's catalogue lacks, as
+   * DK-23 AC6: the models the setup names that the daemon says pi-ai's catalogue lacks, as
    * its connection opens; empty while the connection is not open.
    */
   onModelsUnavailable?: (models: string[]) => void;

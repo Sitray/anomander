@@ -143,7 +143,7 @@ pub fn labels(view: &View, locale: Locale) -> Labels {
     let set_up = say("Configurar ANOMANDER…", "Set up ANOMANDER…");
     let status = &view.status;
     let (status, toggle) = match (status.state, status.reason) {
-        // S1 (0.2 audit): it runs, but nothing that needs the model does: never "en marcha". No
+        // DK-23 AC6: it runs, but nothing that needs the model does: never "en marcha". No
         // task can run, and the chat only waits for the setup guide. It runs, so it is stopped.
         (DaemonState::Running, Some(StopReason::ModelUnavailable)) => (
             say(

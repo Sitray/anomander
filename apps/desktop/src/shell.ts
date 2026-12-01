@@ -17,7 +17,7 @@ export type DaemonState = 'starting' | 'running' | 'stopped' | 'failing';
  * - `bot_in_use`: another ANOMANDER uses the Telegram bot (DK-2 AC2, exit code 4);
  * - `gave_up`: it exited 3 times within 5 minutes (DK-1 AC2);
  * - `stopped_by_principal`: stopped from the menu bar or the window;
- * - `model_unavailable`: only while `running` (S1 of the 0.2 audit): a model the setup names is
+ * - `model_unavailable`: only while `running` (DK-23 AC6): a model the setup names is
  *   not in pi-ai's catalogue, so it does nothing that needs a model.
  */
 export type StopReason =

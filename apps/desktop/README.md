@@ -351,7 +351,7 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   local channel is its only front door. Without Telegram and without a model it is
   `not_configured`. `apply_setup` (`src-tauri/src/setup.rs`) and the setup screen refuse half of
   Telegram; a token stored before counts as typed, and an empty chat ID leaves it unused.
-- **A saved model pi-ai no longer lists** (S1 of the 0.2 audit, as pi-ai 1.7 dropped
+- **A saved model pi-ai no longer lists** (DK-23 AC6, as pi-ai 1.7 dropped
   `openai/o3-mini`) cannot be seen by the shell, which spawns the daemon as usual. The daemon
   keeps its store and the jobs that need no model and logs `anomander models unavailable: …`
   before it listens; the supervisor (`src-tauri/src/daemon/supervisor.rs`, `output.rs`) reads it

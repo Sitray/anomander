@@ -17,7 +17,7 @@ export interface StatusView {
 }
 
 /**
- * S1 (0.2 audit): a running daemon whose saved model pi-ai's catalogue lacks does nothing that
+ * DK-23 AC6: a running daemon whose saved model pi-ai's catalogue lacks does nothing that
  * needs the model, so it is not "running" as ever: the setup is where to pick another. The shell
  * says so with `model_unavailable`; `unavailableModels`, which the chat's connection gets from
  * the daemon, names them.
