@@ -157,7 +157,7 @@ describe('the setup guide in the app (DK-23 AC5)', () => {
     const text = textOf(await (await client(daemon)).ask({ type: 'text', text: 'hola' }));
 
     expect(text).toBe(
-      '¡Hola! Me falta:\n- Un modelo que exista: google/nope no lo encuentro. Elige otro en Configuración.',
+      '¡Hola! Me falta:\n- Otro modelo: google/nope ya no está disponible o no existe. Elige otro en Configuración.',
     );
   });
 

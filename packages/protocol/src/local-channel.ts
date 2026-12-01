@@ -467,6 +467,20 @@ export interface ChatLoginWaiting {
   waiting: boolean;
 }
 
+/**
+ * S1 (0.2 audit): pushed to a connection as it opens while a model the setup names is not in
+ * pi-ai's catalogue (it was dropped after it was saved, or never existed). The daemon still keeps
+ * the store and runs what needs no model; the chat answers every message with the guide.
+ * Optional: a window that ignores it still gets the guide in the chat.
+ */
+export interface ChatModelsUnavailable {
+  type: 'models_unavailable';
+  /** It answers no request. */
+  inReplyTo: null;
+  /** The models as the setup names them (`provider/id`), each once. */
+  models: string[];
+}
+
 /** DK-21: the answer to an `ai_usage` request. */
 export interface ChatAiUsage {
   type: 'ai_usage';
@@ -533,6 +547,7 @@ export type ChatEvent =
   | ChatReply
   | ChatNotice
   | ChatLoginWaiting
+  | ChatModelsUnavailable
   | ChatDone
   | ChatRejected
   | ChatHistory

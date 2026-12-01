@@ -50,7 +50,10 @@ export interface ModelProbeDeps<M> {
   /** The model that reads receipts (B88): one whose data says it reads no images fails the probe. */
   visionModel: M;
   budget: AiBudget;
-  /** The connection gaps (R-28 AC4): a provider without a key or a login is not called. */
+  /**
+   * The setup gaps (R-28 AC4): a provider without a key or a login is not called, nor a model
+   * pi-ai's catalogue lacks (S1 of the 0.2 audit).
+   */
   gaps: () => Promise<readonly SetupGap[]>;
   timeoutMs: number;
   logger: Logger;
@@ -70,11 +73,14 @@ export const createModelProbe = <M>({
 }: ModelProbeDeps<M>): (() => Promise<ProbeOutcome>) => {
   const timed = withTimeout(complete, timeoutMs);
   const outcome = async (): Promise<ProbeOutcome> => {
-    // B88: first, as the setup's own model outcomes are: it is a choice of model, and fixing it
-    // may change the provider (and so its connection). Data only: no call, nothing spent. A model
-    // whose data says nothing of images goes on as before.
+    const found = await gaps();
+    // S1 (0.2 audit): a saved model pi-ai's catalogue lacks can be neither called nor checked.
+    if (found.some((gap) => gap.kind === 'model_unknown')) return 'model_unknown';
+    // B88: before the connection, as the setup's own model outcomes are: it is a choice of model,
+    // and fixing it may change the provider (and so its connection). Data only: no call, nothing
+    // spent. A model whose data says nothing of images goes on as before.
     if (readsImages(visionModel) === false) return 'vision_model_text_only';
-    if ((await gaps()).length > 0) return 'not_connected';
+    if (found.length > 0) return 'not_connected';
     if (!budget.tryConsume()) return 'budget_exhausted';
     try {
       const response = await timed(model, {

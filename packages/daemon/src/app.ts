@@ -17,7 +17,7 @@ import { type AppNotices, recordingNotices } from './conversation/recent-turns.t
 import { NO_APP, TAKEN_BY_LOGIN } from './local-channel/server.ts';
 import type { ConnectedTool } from './processor/ports.ts';
 import { startReadApi } from './read-api/server.ts';
-import { cachedSetupGaps, type SetupGap } from './setup/setup-guide.ts';
+import { cachedSetupGaps, type SetupGap, unknownModels } from './setup/setup-guide.ts';
 import { acquireDaemonLock } from './store/daemon-lock.ts';
 import { applyMigrations, openDatabase } from './store/database.ts';
 import { openTelegramDoor } from './telegram-door.ts';
@@ -36,17 +36,23 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
   // expenses in one currency (DK-25).
   setLocale(config.locale);
   setCurrency(config.currency);
-  const { model, logger = console, now = () => new Date() } = deps;
+  const { model, modelGaps = [], logger = console, now = () => new Date() } = deps;
   const textModel = config.model;
   const visionModel = config.visionModel;
   if (textModel === undefined || visionModel === undefined) {
     throw new Error('both models must be set; without them, start the setup guide (R-28)');
   }
   const check = deps.setupGaps;
-  const setupGaps =
+  const connectionGaps =
     check === undefined
       ? async (): Promise<readonly SetupGap[]> => []
       : cachedSetupGaps({ check, now: () => now().getTime(), logger });
+  // S1: a model the catalogue lacks is a gap for the daemon's whole life, before any other.
+  const setupGaps =
+    modelGaps.length === 0
+      ? connectionGaps
+      : async (): Promise<readonly SetupGap[]> => [...modelGaps, ...(await connectionGaps())];
+  const unavailableModels = unknownModels(modelGaps);
   // DK-2 AC1: before the store is opened, so a second daemon leaves the ledger unchanged.
   const lock = acquireDaemonLock(config.dbPath);
   // A store that cannot be opened or migrated must not keep the lock.
@@ -212,7 +218,9 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
     now,
     notify,
     logger,
-    readQueued: receipts.readQueued,
+    // S1: without its model a queued receipt is not read (which would lose it as unreadable): it
+    // waits, as when the budget still refuses, until a restart brings a model.
+    readQueued: modelGaps.length === 0 ? receipts.readQueued : async () => null,
     reachable,
   });
 
@@ -266,6 +274,8 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
         job().catch((error: unknown) => logger.error('scheduled job failed', { job: name, error }));
       }
     },
+    // S1: the window says the saved model is gone, instead of that all is well.
+    unavailableModels,
   );
   if (localChannel !== undefined) app = localChannel;
   loginWaiting = (waiting) => localChannel?.loginWaiting(waiting);

@@ -1,10 +1,10 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { exitCodes, LOCAL_CHANNEL_PROTOCOL } from '@anomander/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { acquireDaemonLock } from '../../src/store/daemon-lock.ts';
 
 // T13: `main.ts` as the desktop app starts it, without a Telegram bot. The local channel is the
@@ -135,6 +135,51 @@ describe('main.ts without Telegram', () => {
     else daemon?.kill('SIGTERM');
     expect(await started.exited).toBe(0);
     expect(started.output()).not.toContain('Telegram');
+    // R-28: with no model set at all, only the setup guide runs: no store is opened.
+    expect(started.output()).not.toContain('anomander store ready');
+    expect(existsSync(join(scratch, 'anomander.db'))).toBe(false);
+  }, 20_000);
+
+  it('S1: with a saved model pi-ai no longer lists, opens the store and tells the app the model is gone', async () => {
+    const port = await freePort();
+    const gone = 'openai/no-such-model-anymore';
+    const models = { ANOMANDER_MODEL: gone, ANOMANDER_VISION_MODEL: gone };
+    const started = AS_THE_APP
+      ? run(
+          {
+            ...models,
+            ANOMANDER_LOCAL_PORT: String(port),
+            ANOMANDER_SECRETS_ON_STDIN: '1',
+            ANOMANDER_STOP_WITH_PARENT: '1',
+          },
+          { ANOMANDER_LOCAL_TOKEN: TOKEN },
+        )
+      : run({ ...models, ANOMANDER_LOCAL_TOKEN: TOKEN, ANOMANDER_LOCAL_PORT: String(port) });
+    await started.printed(`anomander local channel listening on 127.0.0.1:${port}`);
+    expect(started.output()).toMatch(/anomander store ready \(\d+ migrations applied\)/);
+    expect(existsSync(join(scratch, 'anomander.db'))).toBe(true);
+
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`, [LOCAL_CHANNEL_PROTOCOL, TOKEN]);
+    const events: { type: string; text?: string; models?: string[] }[] = [];
+    socket.addEventListener('message', (event) => events.push(JSON.parse(String(event.data))));
+    socket.addEventListener('open', () =>
+      socket.send(JSON.stringify({ type: 'text', id: 'm1', text: 'hola' })),
+    );
+    await vi.waitFor(() => expect(events.map((event) => event.type)).toContain('reply'), {
+      timeout: 10_000,
+    });
+    expect(events).toContainEqual({ type: 'models_unavailable', inReplyTo: null, models: [gone] });
+    expect(events.find((event) => event.type === 'reply')?.text).toContain(
+      `- Otro modelo: ${gone} ya no está disponible o no existe. Elige otro en Configuración.`,
+    );
+    socket.close();
+
+    if (AS_THE_APP) daemon?.stdin?.end();
+    else daemon?.kill('SIGTERM');
+    expect(await started.exited).toBe(0);
+    expect(started.output()).toContain(
+      `setup incomplete: ANOMANDER_MODEL names a model pi-ai does not know: ${gone}`,
+    );
   }, 20_000);
 
   it('refuses to start without any front door, naming both', async () => {
