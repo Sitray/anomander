@@ -12,7 +12,7 @@ Note what fails, with the step's number, and attach "Copiar diagnóstico" (step 
 - [ ] The installer (`ANOMANDER_<version>_x64-setup.exe`) runs after SmartScreen's "More info" ›
       "Run anyway", and puts ANOMANDER in the Start menu.
 - [ ] Opening ANOMANDER shows the chat window and, in the notification area (perhaps under the
-      "^" arrow), the "A" icon. No console window opens, then or later.
+      "^" arrow), the icon of two linked rings. No console window opens, then or later.
 - [ ] With the setup empty, the window shows the setup screen and the icon's tooltip says
       "ANOMANDER está detenido: falta configurarlo".
 
@@ -42,7 +42,7 @@ Note what fails, with the step's number, and attach "Copiar diagnóstico" (step 
 ## 5. The tray icon and its wave
 
 - [ ] The icon reads on a dark taskbar and on a light one (Settings › Personalization › Colors ›
-      "Choose your mode"): a white "A" with a dark rim.
+      "Choose your mode"): two white linked rings with a dark rim.
 - [ ] While the chat waits for an answer, three dots wave in the icon's top-right corner, and the
       tooltip says "ANOMANDER está pensando…". They stop when the answer arrives.
 - [ ] With Settings › Accessibility › Visual effects › "Animation effects" off, the dots stay
