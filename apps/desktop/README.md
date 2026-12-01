@@ -208,10 +208,14 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   element with its window's default button for keys and text. `perform_action` takes
   `permitted`, which the window sets only after "Permitir". A step nobody permitted is performed
   only when the screen shows a routine one (`computer/risk.rs`): a click on a control whose name
-  is of care (or says nothing), Enter or Space anywhere but in a search or address field (its
-  subrole `AXSearchField`, or a name or hint with search, buscar, búsqueda, dirección, address or
-  URL, and not a mail address), text typed anywhere but into a field, and anything whose element
-  or app cannot be read answer `computer_careful:<role>:<name>` (or just `computer_careful`).
+  is of care (or says nothing), a click where only containers were read (groups, a web area, a
+  scroll area, up to the window: a page without its accessibility), Enter or Space anywhere but
+  in a search or address field (its subrole `AXSearchField`, or a name or hint with search,
+  buscar, búsqueda, dirección, address or URL, and not a mail address), text typed, and
+  Backspace, a letter or a digit pressed alone or with Shift, anywhere but into a field (they
+  are shortcuts elsewhere), and anything whose element cannot be read answer
+  `computer_careful:<role>:<name>` (or just `computer_careful`). Tab, Escape, the arrows and
+  the shortcuts the daemon judged go as before.
   The chat then shows the step with "Permitir", as if the daemon had asked, and says what the
   screen showed: a click is said again with the control's own name, other steps get a note
   ("En pantalla: campo «Escribe un mensaje»."). Before reading, the shell asks the app with the
@@ -222,9 +226,10 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   same examples. No action reaches an app of the blocklist (`computer/blocklist.rs`), permitted
   or not: ANOMANDER itself, System Settings, SecurityAgent, loginwindow, the system's permission
   and authentication prompts, Keychain Access, Passwords, 1Password, Bitwarden, Dashlane,
-  LastPass, KeePassXC, Enpass, Proton Pass, NordPass and Keeper; the shell answers
-  `computer_blocked:<app>` and the chat ends the task with "No actúo sobre <app>: es una app
-  protegida. He detenido la tarea."
+  LastPass, KeePassXC, Enpass, Proton Pass, NordPass and Keeper, and an app the shell cannot
+  identify, which may be any of them; the shell answers `computer_blocked:<app>` ("una app que
+  no puedo identificar" for the last) and the chat ends the task with "No actúo sobre <app>: es
+  una app protegida. He detenido la tarea."
 - **A task with connections** (DK-11) is asked in words, as a plain text the daemon routes
   (DK-13). The daemon runs it; a call that needs permission arrives as a reply with
   "Permitir" and "Detener" buttons, pressed like any other. The servers are the ones of

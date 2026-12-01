@@ -291,26 +291,20 @@ fn guard(step: &Step, permitted: bool, screen: &dyn Screen, own_pid: i32) -> Res
         Step::Click { x, y, .. } | Step::Scroll { x, y, .. } => screen.app_at(x, y),
         Step::Text(_) | Step::Key { .. } => screen.focused_app(),
     };
-    if let Some(label) = app
-        .as_ref()
-        .and_then(|app| blocklist::blocked(app, own_pid))
-    {
+    if let Some(label) = blocklist::refused(app.as_ref(), own_pid) {
         return Err(format!("{BLOCKED}:{}", label.in_(locale::current())));
     }
     if permitted {
         return Ok(());
     }
-    // What cannot be read is of care: the app, the element under the point, the focus. A step of
-    // care says what the screen showed (`computer_careful:<role>:<name>`), when it showed one.
+    // What cannot be read is of care: the element under the point, the focus. A step of care
+    // says what the screen showed (`computer_careful:<role>:<name>`), when it showed one.
     let careful = |seen: Option<Seen>| {
         Err(match seen {
             Some(Seen { role, label }) => format!("{CAREFUL}:{role}:{label}"),
             None => CAREFUL.to_string(),
         })
     };
-    if app.is_none() {
-        return careful(None);
-    }
     let on_focus = |judge: fn(&Focus) -> bool| match screen.focus() {
         None => careful(None),
         Some(focus) if judge(&focus) => careful(Some(Seen::of(&focus.element))),
@@ -324,6 +318,12 @@ fn guard(step: &Step, permitted: bool, screen: &dyn Screen, own_pid: i32) -> Res
         // Whatever is held with them: Shift+Enter still submits a form.
         Step::Key { key: "enter", .. } => on_focus(risk::careful_return),
         Step::Key { key: "space", .. } => on_focus(risk::careful_space),
+        // Alone or with Shift (Gmail's # is Shift+3): it types, or it is a shortcut.
+        Step::Key { key, flags, .. }
+            if risk::types_like_text(key) && flags & !Modifier::Shift.flag() == 0 =>
+        {
+            on_focus(risk::careful_typing)
+        }
         Step::Text(_) => on_focus(risk::careful_typing),
         Step::Key { .. } | Step::Scroll { .. } => Ok(()),
     }
@@ -905,8 +905,145 @@ mod tests {
             app: None,
             ..unread
         };
-        assert_eq!(guarded(tab, false, &nowhere), Err(CAREFUL.into()));
-        assert_eq!(guarded(tab, true, &nowhere).unwrap(), ["key 48 0x0"]);
+        assert_eq!(guarded(tab, false, &nowhere), Err(UNIDENTIFIED.into()));
+    }
+
+    const UNIDENTIFIED: &str = "computer_blocked:una app que no puedo identificar";
+
+    #[test]
+    fn an_app_that_cannot_be_identified_is_never_acted_on_even_when_allowed() {
+        // It may be one of the blocklist: no step goes to it, whoever allowed it.
+        let nowhere = Shown {
+            app: None,
+            ..shown(
+                element("AXButton", "Abrir"),
+                element("AXTextField", "Importe"),
+            )
+        };
+        let tab = r#"{"kind":"key","key":"tab","modifiers":[]}"#;
+        let typed = r#"{"kind":"type","text":"hola"}"#;
+        let scroll = r#"{"kind":"scroll","x":500,"y":500,"direction":"down"}"#;
+        for json in [CLICK_ON_SEARCH, ENTER, tab, typed, scroll] {
+            assert_eq!(
+                guarded(json, false, &nowhere),
+                Err(UNIDENTIFIED.into()),
+                "{json}"
+            );
+            assert_eq!(
+                guarded(json, true, &nowhere),
+                Err(UNIDENTIFIED.into()),
+                "{json}"
+            );
+        }
+    }
+
+    const BACKSPACE: &str = r#"{"kind":"key","key":"backspace","modifiers":[]}"#;
+
+    fn bare(key: &str) -> String {
+        format!(r#"{{"kind":"key","key":"{key}","modifiers":[]}}"#)
+    }
+
+    fn shifted(key: &str) -> String {
+        format!(r#"{{"kind":"key","key":"{key}","modifiers":["shift"]}}"#)
+    }
+
+    #[test]
+    fn keys_that_type_or_delete_go_without_asking_only_into_a_field() {
+        let field = shown(element("AXGroup", ""), element("AXTextField", "Importe"));
+        assert_eq!(guarded(BACKSPACE, false, &field).unwrap(), ["key 51 0x0"]);
+        assert_eq!(guarded(&bare("e"), false, &field).unwrap(), ["key 14 0x0"]);
+        assert_eq!(guarded(&bare("3"), false, &field).unwrap(), ["key 20 0x0"]);
+        assert_eq!(
+            guarded(&shifted("e"), false, &field).unwrap(),
+            ["key 14 0x20000"]
+        );
+        // Anywhere else they are shortcuts: Backspace deletes Mail's selected message, Gmail's E
+        // archives and its Shift+3 (#) deletes.
+        for (focused, said) in [
+            (element("AXTable", "Mensajes"), "AXTable:Mensajes"),
+            (element("AXWebArea", "Gmail"), "AXWebArea:Gmail"),
+            (element("AXGroup", ""), "AXGroup:"),
+            (element("AXButton", "Abrir"), "AXButton:Abrir"),
+        ] {
+            let screen = shown(element("AXGroup", ""), focused);
+            let careful = Err(format!("{CAREFUL}:{said}"));
+            for json in [BACKSPACE.to_string(), bare("e"), bare("y"), shifted("3")] {
+                assert_eq!(guarded(&json, false, &screen), careful, "{json} {said}");
+            }
+            assert_eq!(guarded(BACKSPACE, true, &screen).unwrap(), ["key 51 0x0"]);
+        }
+        let unread = Shown {
+            focus: None,
+            ..field
+        };
+        assert_eq!(guarded(BACKSPACE, false, &unread), Err(CAREFUL.into()));
+        assert_eq!(guarded(&bare("e"), false, &unread), Err(CAREFUL.into()));
+    }
+
+    #[test]
+    fn keys_that_only_move_and_judged_shortcuts_still_go_without_asking() {
+        let page = shown(element("AXGroup", ""), element("AXWebArea", "Gmail"));
+        for (json, done) in [
+            (bare("tab"), "key 48 0x0"),
+            (bare("escape"), "key 53 0x0"),
+            (bare("down"), "key 125 0x0"),
+            (shifted("tab"), "key 48 0x20000"),
+            (
+                r#"{"kind":"key","key":"c","modifiers":["cmd"]}"#.to_string(),
+                "key 8 0x100000",
+            ),
+        ] {
+            assert_eq!(guarded(&json, false, &page).unwrap(), [done], "{json}");
+        }
+    }
+
+    #[test]
+    fn a_click_where_nothing_says_what_it_presses_is_asked_for() {
+        // An Electron or web page without its accessibility: groups up to the window.
+        let unread = |chain: Vec<AxElement>| Shown {
+            under: Some(chain),
+            ..shown(element("AXGroup", ""), element("AXGroup", ""))
+        };
+        for (chain, said) in [
+            (
+                vec![
+                    element("AXGroup", ""),
+                    element("AXGroup", ""),
+                    element("AXWebArea", "Gmail"),
+                    element("AXScrollArea", ""),
+                    element("AXWindow", "Gmail"),
+                ],
+                "AXGroup:",
+            ),
+            (vec![element("AXUnknown", "")], "AXUnknown:"),
+            (vec![element("AXWebArea", "Slack")], "AXWebArea:Slack"),
+        ] {
+            assert_eq!(
+                guarded(CLICK_ON_SEARCH, false, &unread(chain.clone())),
+                Err(format!("{CAREFUL}:{said}")),
+                "{chain:?}"
+            );
+            assert_eq!(
+                guarded(CLICK_ON_SEARCH, true, &unread(chain)).unwrap(),
+                ["click 720 90 false"]
+            );
+        }
+        // Text, a field or a routine button says what is there: still without asking.
+        for chain in [
+            vec![
+                element("AXStaticText", "Enviar"),
+                element("AXGroup", ""),
+                element("AXWindow", "Correo"),
+            ],
+            vec![element("AXTextField", "Barra de direcciones")],
+            vec![element("AXButton", "Abrir"), element("AXGroup", "")],
+        ] {
+            assert_eq!(
+                guarded(CLICK_ON_SEARCH, false, &unread(chain.clone())).unwrap(),
+                ["click 720 90 false"],
+                "{chain:?}"
+            );
+        }
     }
 
     #[test]

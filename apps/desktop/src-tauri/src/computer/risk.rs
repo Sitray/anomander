@@ -72,6 +72,20 @@ const PRESSABLE_ROLES: &[&str] = &[
     "AXMenuBarItem",
     "AXLink",
 ];
+/// Roles that only hold other elements, and what an element whose role was not read reads as.
+/// A web or Electron page without its accessibility is groups up to its window: a click there
+/// may press anything, and nothing on the screen says what.
+const CONTAINER_ROLES: &[&str] = &[
+    "",
+    "AXUnknown",
+    "AXGroup",
+    "AXWebArea",
+    "AXScrollArea",
+    "AXSplitGroup",
+    "AXLayoutArea",
+    "AXWindow",
+    "AXApplication",
+];
 /// Fields text is typed into.
 pub const TEXT_INPUT_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox"];
 
@@ -148,13 +162,13 @@ impl AxElement {
 }
 
 /// A click on the element under the point (first) or its ancestors (after it): it presses the
-/// nearest control, named by its own text or the text inside it. Nothing read is of care.
+/// nearest control, named by its own text or the text inside it. Nothing read is of care, and
+/// neither is a chain of containers only, as a focus that reads as a group is (`careful_return`).
 pub fn careful_click(chain: &[AxElement]) -> bool {
-    if chain.is_empty() {
-        return true;
-    }
     let Some(pressable) = chain.iter().position(AxElement::is_pressable) else {
-        return false;
+        return chain
+            .iter()
+            .all(|element| CONTAINER_ROLES.contains(&element.role.as_str()));
     };
     let label = pressed_label(chain, pressable);
     label.is_empty() || is_careful_text(&label)
@@ -193,6 +207,13 @@ pub fn careful_space(focus: &Focus) -> bool {
 /// on anything else (a page that is not read, a web app) letters can be shortcuts.
 pub fn careful_typing(focus: &Focus) -> bool {
     !focus.element.is_text_input()
+}
+
+/// A key that types or deletes in a field, as text does: Backspace, a letter or a digit. Anywhere
+/// else it is a shortcut (Gmail's E archives, Mail's Backspace deletes the selected message), so
+/// it is judged on the focus as typing is (`careful_typing`).
+pub fn types_like_text(key: &str) -> bool {
+    key == "backspace" || (key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 /// What the screen shows at a click, for the principal: the control it presses, or else the
@@ -338,6 +359,33 @@ mod tests {
             element("AXGroup", ""),
             element("AXWindow", "Correo"),
         ]));
+    }
+
+    #[test]
+    fn a_click_where_only_containers_were_read_is_careful() {
+        // What an Electron or web page without its accessibility reads as, up to its window.
+        assert!(careful_click(&[
+            element("AXGroup", ""),
+            element("AXWebArea", "Gmail"),
+            element("AXScrollArea", ""),
+            element("AXWindow", "Gmail"),
+        ]));
+        assert!(careful_click(&[element("AXUnknown", "")]));
+        assert!(careful_click(&[AxElement::default()]));
+        // A label the processor or the page wrote on a group is still no control.
+        assert!(careful_click(&[element("AXGroup", "Abrir")]));
+    }
+
+    #[test]
+    fn keys_that_type_or_delete_are_told_from_those_that_move() {
+        for key in ["backspace", "e", "y", "3", "z"] {
+            assert!(types_like_text(key), "{key}");
+        }
+        for key in [
+            "tab", "escape", "up", "down", "left", "right", "enter", "space",
+        ] {
+            assert!(!types_like_text(key), "{key}");
+        }
     }
 
     fn search(title: &str) -> AxElement {

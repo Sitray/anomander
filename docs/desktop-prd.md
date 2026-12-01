@@ -190,12 +190,15 @@ and keep its secrets in the operating system instead of a text file.
     under the point, or the one with the focus and its window's default button) and asks for it
     instead when what is there is of care: a click on a control named with the same words, or
     one that says nothing; Enter or Space anywhere but in a search or address field (a web form,
-    a terminal or a message box sends on Enter); text typed anywhere but into a field; and any
-    step whose element or app cannot be read, such as an Electron app's page that reads as a
-    group (T1b, made stricter on 2026-11-20 after its verifier). Then the chat shows what the
-    screen showed, not what the processor said. No step, allowed or not, acts on ANOMANDER
-    itself, System Settings, the login and authorization prompts, Keychain Access or a password
-    manager: the app refuses it, says so and ends the task.
+    a terminal or a message box sends on Enter); text typed, and Backspace, a letter or a digit
+    pressed alone or with Shift, anywhere but into a field (elsewhere they are shortcuts: Mail's
+    Backspace deletes the selected message, Gmail's E archives); and any step whose element
+    cannot be read, such as a click or a focus on an Electron app's page that reads as groups
+    (T1b, made stricter on 2026-11-20 after its verifier and on 2026-12-01 after the audit).
+    Then the chat shows what the screen showed, not what the processor said. No step, allowed
+    or not, acts on ANOMANDER itself, System Settings, the login and authorization prompts,
+    Keychain Access, a password manager or an app the screen does not identify: the app refuses
+    it, says so and ends the task.
     There is one task at a time: starting another ends the one before. While a task runs by
     itself the app stays out of the way (asked by the principal on 2026-11-10: "arregla lo de que se cierre y
     abra la app") and comes back when a step needs permission or the task ends; the chat and the
