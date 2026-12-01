@@ -452,7 +452,7 @@ const es = {
     /** DK-24 AC3 (S-183 to S-187): the tools allowed with "Permitir siempre", under their server. */
     alwaysAllowed: 'Siempre permitidas:',
     alwaysAllowedIn: (server: string) => `Herramientas siempre permitidas de ${server}`,
-    /** S3 (S-195): what "Permitir siempre" covers, under those tools. */
+    /** DK-24 AC3 (S-195): what "Permitir siempre" covers, under those tools. */
     alwaysAllowedCovers:
       'Se usan sin preguntarte hasta que la tarea lee lo que respondió una herramienta; desde ahí, te preguntan.',
     revokeGrant: 'Quitar',

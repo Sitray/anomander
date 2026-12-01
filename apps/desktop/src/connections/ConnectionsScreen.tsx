@@ -938,7 +938,7 @@ function AlwaysAllowed({ server, grants, disabled, onRevoke }: AlwaysAllowedProp
           </li>
         ))}
       </ul>
-      {/* S3: what "Permitir siempre" covers. */}
+      {/* DK-24 AC3: what "Permitir siempre" covers. */}
       <span id={covers} className="server-grants-note">
         {text.alwaysAllowedCovers}
       </span>

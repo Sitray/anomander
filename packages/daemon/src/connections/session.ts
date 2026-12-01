@@ -123,7 +123,7 @@ export const createConnectionSession = (deps: ConnectionSessionDeps): Connection
         });
         const offer = grant === undefined ? undefined : outcome.grantable;
         return {
-          // S3: the question that offers "Permitir siempre" says what it covers.
+          // DK-24 AC2: the question that offers "Permitir siempre" says what it covers.
           text:
             offer === undefined
               ? outcome.text

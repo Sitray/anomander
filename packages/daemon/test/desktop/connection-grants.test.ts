@@ -31,10 +31,10 @@ const BASE: AssistantMessage = JSON.parse(
   readFileSync(resolve(FIXTURES, 'text-interpreter/expense-23-space-euro.json'), 'utf8'),
 );
 const TASK = 'Apunta en mis notas el hotel de Lisboa';
-/** S3: what the question that offers "Permitir siempre" says it covers. */
+/** DK-24 AC2: what the question that offers "Permitir siempre" says it covers. */
 const GRANT_COVERS = (tool: string) =>
   `«Permitir siempre» deja usar «${tool}» de «notes» sin preguntarte mientras la tarea no haya leído nada de una herramienta; después te pregunto otra vez.`;
-/** S3: why a call of a tool allowed always asks. */
+/** DK-24 AC2: why a call of a tool allowed always asks. */
 const ASKED_AGAIN =
   'Tienes «Permitir siempre» para esta herramienta, pero te pregunto porque esta tarea ya ha leído lo que respondió una herramienta, y eso pudo pedir esta llamada.';
 /** A value of the arguments no log may carry. */
@@ -249,7 +249,7 @@ describe('"Permitir siempre" on a call of a task with connections (DK-24)', () =
       tags: ['viaje', 'hotel'],
       body: `${'Reserva confirmada para dos noches '.repeat(3)}fin`,
     });
-    // S3: what the grant covers, under the call that offers it.
+    // DK-24 AC2: what the grant covers, under the call that offers it.
     expect(covers).toBe(GRANT_COVERS('create'));
     expect((await taskCalling(chat, 'notes__delete')).text).toBe(
       `Quiero usar «delete» de «notes», sin datos.\n{}\n\n${GRANT_COVERS('delete')}`,
@@ -427,9 +427,9 @@ describe('"Permitir siempre" on a call of a task with connections (DK-24)', () =
   });
 });
 
-// S3 (audit 2026-12-01): what a server answers cannot drive the tools allowed always. Once any
+// DK-24 AC2: what a server answers cannot drive the tools allowed always. Once any
 // tool's result is in the task, a granted call that is not read-only asks again.
-describe('"Permitir siempre" once the task has read what a tool answered (S3)', () => {
+describe('"Permitir siempre" once the task has read what a tool answered (DK-24 AC2)', () => {
   it("asks again for a granted call after the same server's read, with its exact arguments", async () => {
     const chat = await client(await start());
     await grantCreate(chat);

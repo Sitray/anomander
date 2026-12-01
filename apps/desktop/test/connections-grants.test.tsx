@@ -76,7 +76,7 @@ describe('the tools allowed always (DK-24 AC3)', () => {
       `delete${text.revokeGrant}`,
     ]);
     expect(screen.getByText(text.alwaysAllowed)).toBeTruthy();
-    // S3: what "Permitir siempre" covers, said where the grants are listed.
+    // DK-24 AC3: what "Permitir siempre" covers, said where the grants are listed.
     expect(allowedOf('notes').getAttribute('aria-describedby')).toBeTruthy();
     expect(
       document.getElementById(allowedOf('notes').getAttribute('aria-describedby') ?? '')

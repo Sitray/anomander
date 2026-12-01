@@ -338,10 +338,10 @@ const es = {
   connectionAllow: () => 'Permitir',
   /** DK-24 AC1 (S-180): the same tool of the same server runs without asking from now on. */
   connectionAllowAlways: () => 'Permitir siempre',
-  /** S3 (S-188): under a call that offers "Permitir siempre", what the grant covers. */
+  /** DK-24 AC2 (S-188): under a call that offers "Permitir siempre", what the grant covers. */
   connectionAllowAlwaysCovers: (tool: string, server: string) =>
     `«Permitir siempre» deja usar «${tool}» de «${server}» sin preguntarte mientras la tarea no haya leído nada de una herramienta; después te pregunto otra vez.`,
-  /** S3 (S-189): under a granted call that asks because the task read a tool's result. */
+  /** DK-24 AC2 (S-189): under a granted call that asks because the task read a tool's result. */
   connectionAskedAgain: () =>
     'Tienes «Permitir siempre» para esta herramienta, pero te pregunto porque esta tarea ya ha leído lo que respondió una herramienta, y eso pudo pedir esta llamada.',
   connectionRefuse: () => 'Detener',

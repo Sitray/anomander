@@ -19,7 +19,7 @@ import type { Connection, ToolInfo } from './connection.ts';
 // - a tool the principal marked read-only runs by itself while nothing another server answered is
 //   in the task: what was read from one server never leaves towards another unasked;
 // - a tool allowed with "Permitir siempre" for that server as it is now (DK-24) runs by itself
-//   only while no tool's result is in the task, its own server's included (S3): what a server
+//   only while no tool's result is in the task, its own server's included (DK-24 AC2): what a server
 //   answers is content, and could otherwise drive that tool with arguments nobody asked for;
 // - neither runs by itself when the call carries an argument its server says asks (`asksWith`,
 //   T17);
@@ -360,11 +360,11 @@ export const createConnectionTasks = <M>(deps: ConnectionTasksDeps<M>): Connecti
     if (connection.readOnly.has(tool.name)) {
       return [...run.answered].every((server) => server === connection.name);
     }
-    // S3: a grant holds only until a tool's answer is in the task.
+    // DK-24 AC2: a grant holds only until a tool's answer is in the task.
     return run.answered.size === 0 && isGranted(target);
   };
 
-  /** S3: the call is of a tool allowed always, and asks because a tool's answer is in the task. */
+  /** DK-24 AC2: the call is of a tool allowed always, and asks because a tool's answer is in the task. */
   const askedAgain = (run: Run, { connection, tool }: Target): boolean =>
     !connection.readOnly.has(tool.name) && run.answered.size > 0 && isGranted({ connection, tool });
 

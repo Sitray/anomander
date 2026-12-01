@@ -1398,7 +1398,7 @@ button {
   border-top: 0;
 }
 
-/* S3: what "Permitir siempre" covers, on its own line under the tools. */
+/* DK-24 AC3: what "Permitir siempre" covers, on its own line under the tools. */
 .server-grants-note {
   flex-basis: 100%;
   color: var(--text-2);
