@@ -151,7 +151,7 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   Memoria does, and asks for `connection_grants` each time it opens; under each server it lists
   the tools allowed with "Permitir siempre", each with "Quitar", which sends
   `revoke_connection_grant` and reads the list again, and says what a grant covers: those tools
-  run without asking until the task reads what a tool answered (S3 of the 2026-12-01 audit).
+  run without asking until the task reads what a tool answered.
   Without a running daemon none is listed.
 - **A reply is plain text** (DK-4 AC1): shown exactly as received, line breaks kept, never HTML
   or Markdown.

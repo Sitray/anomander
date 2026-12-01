@@ -775,8 +775,8 @@ and keep its secrets in the operating system instead of a text file.
     adding, removing or renaming a variable drops them, and so does a value written by hand. Code
     checks it before skipping the question; it never applies to another tool, another server, or
     a server whose identity changed. A grant skips the question only while no tool's result is in
-    the task, its own server's included (S3 of the 2026-12-01 audit: "'Always allow' lets one
-    server's own content drive its granted tools with any arguments"): after any result the call
+    the task, its own server's included, so what one server returns cannot drive its own granted
+    tools with any arguments: after any result the call
     asks again with its exact arguments, without "Permitir siempre", and says why (S-189); a
     read-only tool keeps DK-11 AC4. A call carrying an argument its server says asks still asks.
     The question that offers "Permitir siempre" says what it covers (S-188), and so does
