@@ -16,6 +16,34 @@ describe('literalAmountsInCents', () => {
     expect(isLiteralAmount(text, cents)).toBe(true);
   });
 
+  // A thousands separator, as the app itself writes totals (`1.234,56 €`): a dot or a comma, or a
+  // space, between groups of three digits, and the other mark before the decimals.
+  it.each([
+    ['alquiler 1.200 €', 120000],
+    ['alquiler 1.200,50', 120050],
+    ['rent $1,200.50', 120050],
+    ['rent 1,200', 120000],
+    ['alquiler 1 200 €', 120000],
+    ['alquiler 1\u00a0200 €', 120000],
+    ['coche 12.500.000', 1250000000],
+    ['total 1.234,56 €', 123456],
+  ])('reads %j, grouped in thousands, as %i cents', (text, cents) => {
+    expect(isLiteralAmount(text, cents)).toBe(true);
+  });
+
+  it('keeps reading the groups of a spaced number as the numbers they also are', () => {
+    expect(literalAmountsInCents('1 200 €')).toEqual([100, 120000, 20000]);
+  });
+
+  it.each([
+    ['1,200,50', 120000],
+    ['1.200.50', 120000],
+    ['1.20.000', 12000000],
+    ['12.3456', 1234560],
+  ])('reads no grouped amount from %j, whose marks are not a grouping', (text, cents) => {
+    expect(isLiteralAmount(text, cents)).toBe(false);
+  });
+
   it('finds any amount written in any AC5 form inside surrounding words', () => {
     const word = fc.stringMatching(/^[a-záéíóúñ]{1,8}$/);
     fc.assert(

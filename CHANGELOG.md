@@ -103,6 +103,7 @@ The first release with downloads: the Mac app for Apple silicon and the Windows 
 - The PRD now says that a row of Gastos corrects or undoes an expense of any age, also one older than the 7 days the buttons under its reply last, as the app already did (B63, DK-17 AC6).
 - A receipt registered without asking ("Deducido y comprobado") that you correct is now shown as "Lo confirmaste", since it rests on your word; "Deshacer" on that correction shows "Deducido y comprobado" again. Receipts corrected before this keep their label (B63, PRD R-7 AC6, AC9).
 - The Pakistani rupee (`PKR`) can no longer be chosen as your currency: the Node the app bundles writes it without decimals, so the daemon refused to start with it. The window, the daemon and the setup now refuse the same currencies on every machine.
+- An amount written with a thousands separator can be recorded: "alquiler 1.200 €", "alquiler 1.200,50", "rent $1,200.50", "rent 1,200" and "1 200 €" are read as the amount they say, where the check that a typed expense or a correction quotes its amount in the text refused every one of them (PRD R-2 AC5).
 
 ### Security
 
