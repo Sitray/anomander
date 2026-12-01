@@ -280,7 +280,7 @@ For the maintainer. The Mac app is built on a Mac with Apple silicon, the Window
 3. **Mac.** `scripts/release.sh vX.Y.Z`, with `gh` logged in. It checks that the tag is on origin and matches the version and that the CHANGELOG has its section, builds from a clean worktree of the tag, signs the app ad hoc, and uploads `ANOMANDER-X.Y.Z-macos-arm64.zip` and its SHA-256 to the draft. `--dry-run` does everything but the upload; `--check` only checks the tag.
 4. **Publish.** When the draft has the four files, publish it: "Edit" → "Publish release" on GitHub, or `gh release edit vX.Y.Z --draft=false`.
 
-If the workflow cannot run (Actions minutes, see [`ci.yml`](.github/workflows/ci.yml)), build the installer on a Windows PC from the tag with the workflow's steps (`pnpm install --frozen-lockfile`, `pnpm test`, `cargo test` in `apps/desktop/src-tauri`, `node scripts/stage-daemon.mjs win32-x64`, `pnpm --dir apps/desktop tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json`) and add it with `gh release upload vX.Y.Z <installer> <installer>.sha256`.
+If the workflow cannot run, build the installer on a Windows PC from the tag with the workflow's steps (`pnpm install --frozen-lockfile`, `pnpm test`, `cargo test` in `apps/desktop/src-tauri`, `node scripts/stage-daemon.mjs win32-x64`, `pnpm --dir apps/desktop tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json`) and add it with `gh release upload vX.Y.Z <installer> <installer>.sha256`.
 
 ## Run the Mac app
 

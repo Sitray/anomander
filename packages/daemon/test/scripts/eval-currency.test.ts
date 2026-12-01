@@ -19,7 +19,11 @@ const run = (script: string, args: string[], env: Record<string, string> = {}) =
     timeout: 20_000,
   });
 
-describe.each(Object.entries(scripts))('the %s evaluation', (_name, script) => {
+// Each test starts the script with `node`, often twice; under a full parallel run, or on a slower
+// CI runner, that takes longer than Vitest's 5 s default, though one run alone takes under a second.
+const spawning = { timeout: 20_000 };
+
+describe.each(Object.entries(scripts))('the %s evaluation', spawning, (_name, script) => {
   const empty = mkdtempSync(join(tmpdir(), 'anomander-eval-currency-'));
   const noCases = ['--file', join(empty, 'none.json'), '--dir', join(empty, 'none')];
   // Each script takes only its own option; the other one is refused by `parseArgs`.
@@ -48,7 +52,7 @@ describe.each(Object.entries(scripts))('the %s evaluation', (_name, script) => {
 
 // B87: a text case may name the principal's currency it runs with; it is checked as the daemon
 // checks `ANOMANDER_CURRENCY`, for every case before any model is called.
-describe("the text evaluation's case currencies", () => {
+describe("the text evaluation's case currencies", spawning, () => {
   const dir = mkdtempSync(join(tmpdir(), 'anomander-eval-case-currency-'));
   // A model no provider has: a run that got past the currencies stops on it, before any call.
   const NO_MODEL = 'nobody/no-model';

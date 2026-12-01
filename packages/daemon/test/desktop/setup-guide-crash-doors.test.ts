@@ -49,6 +49,11 @@ const { exitOnceWritten } = await import('../../src/crash.ts');
 const { SHUTDOWN_DEADLINE_MS } = await import('../../src/app/shutdown.ts');
 
 let scratch: string;
+/**
+ * The guides a test started and never stopped, stopped after it: `halt` keeps the lock, which
+ * the exit frees, and a test process does not exit.
+ */
+let unstopped = new Set<{ stop: () => Promise<void> }>();
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const start = () => {
   const config = loadConfig({
@@ -62,7 +67,16 @@ const start = () => {
   });
   const resolved = resolveModels(config, () => undefined);
   if (resolved.ready) throw new Error('expected gaps');
-  return { guide: startSetupGuide(config, { gaps: resolved.gaps, logger }), config };
+  const started = startSetupGuide(config, { gaps: resolved.gaps, logger });
+  unstopped.add(started);
+  const guide: typeof started = {
+    ...started,
+    stop: () => {
+      unstopped.delete(started);
+      return started.stop();
+    },
+  };
+  return { guide, config };
 };
 const lockFree = (dbPath: string) => {
   try {
@@ -80,7 +94,12 @@ beforeEach(() => {
   doors.tgStop = () => Promise.resolve();
   doors.tgHalt = () => Promise.resolve();
 });
-afterEach(() => rmSync(scratch, { recursive: true, force: true }));
+// On Windows the open file of a lock still held would stop the folder from being removed.
+afterEach(async () => {
+  await Promise.allSettled([...unstopped].map((guide) => guide.stop()));
+  unstopped = new Set();
+  rmSync(scratch, { recursive: true, force: true });
+});
 
 describe('the doors of the setup guide (B85)', () => {
   it('halt: both doors in the same call, telegram.halt (not stop)', async () => {
@@ -185,9 +204,11 @@ describe('the doors of the setup guide (B85)', () => {
   });
 
   it('a hanging telegram.halt: the crash exit still happens at the 5 s limit', async () => {
+    // It hangs past the limit, then ends, so the stop after the test does not wait for it.
+    let letGo = (): void => {};
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      doors.tgHalt = () => new Promise(() => {});
+      doors.tgHalt = () => new Promise<void>((resolve) => (letGo = resolve));
       const { guide } = start();
       const exited = vi.fn();
       exitOnceWritten([], exited, 5_000, () => guide.halt())(exitCodes.failed);
@@ -197,6 +218,7 @@ describe('the doors of the setup guide (B85)', () => {
       expect(exited).toHaveBeenCalledWith(exitCodes.failed);
     } finally {
       vi.useRealTimers();
+      letGo();
     }
   });
 });

@@ -74,9 +74,12 @@ describe('the ledger export', () => {
     expect(exported.files.map((file) => file.slice(folder.length + 1)).sort()).toEqual(
       readdirSync(folder).sort(),
     );
-    expect(statSync(join(scratch, 'exports')).mode & 0o777).toBe(0o700);
-    expect(statSync(folder).mode & 0o777).toBe(0o700);
-    for (const file of exported.files) expect(statSync(file).mode & 0o777).toBe(0o600);
+    // File modes are POSIX: on Windows the user profile's access list keeps the export private.
+    if (process.platform !== 'win32') {
+      expect(statSync(join(scratch, 'exports')).mode & 0o777).toBe(0o700);
+      expect(statSync(folder).mode & 0o777).toBe(0o700);
+      for (const file of exported.files) expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
 
     const csv = (name: string) => readFileSync(join(folder, name), 'utf8');
     expect(csv('gastos.csv')).toBe(
