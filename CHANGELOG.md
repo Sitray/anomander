@@ -54,6 +54,7 @@ The first release with downloads: the Mac app for Apple silicon and the Windows 
 
 ### Fixed
 
+- A task on the computer asks before more of the steps that can act on something: a key pressed alone or with Shift (Backspace, a letter, a digit) anywhere but into a field, as Mail's Backspace deletes the selected message and Gmail's E archives; a click where no button can be read, when only containers are read there or what is read is named with a word of care ("Enviar" as a web page's text, an icon described "Eliminar"). A step whose app cannot be identified is no longer done, even one already allowed: the task stops and says "No lo he hecho: no he podido identificar la app que tienes delante. He detenido la tarea."
 - On Windows the empty chat no longer offers "What's on my screen?" nor says it looks at the screen, which only the Mac app does for now.
 - The ledger export (`/exportar`) also guards a cell that starts with a hyphen, a non-breaking hyphen, an em dash or a small em dash (U+2010 to U+2014, U+FE58) against being read as a formula by a spreadsheet.
 - Using the "Deshacer" under a correction also withdraws the "¿Lo convierto en regla?" (S-12) that correction led to: a late "Sí" to it answers S-19 and stores no rule. Only the offer sent after that correction's reply, which names its "Deshacer" in its basis, is withdrawn: one that another expense or correction led to stays open, even when it counts the same expense. A correction whose "Deshacer" was used before its reply's delivery was handled opens no S-12 at all (R-7 AC9, R-13 AC2, B79).

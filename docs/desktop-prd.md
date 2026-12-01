@@ -195,7 +195,7 @@ and keep its secrets in the operating system instead of a text file.
     pressed alone or with Shift, anywhere but into a field (elsewhere they are shortcuts: Mail's
     Backspace deletes the selected message, Gmail's E archives); and any step whose element
     cannot be read, such as a click or a focus on an Electron app's page that reads as groups
-    (T1b, made stricter on 2026-11-20 after its verifier and on 2026-12-01 after the audit).
+    (T1b, made stricter on 2026-11-20 and on 2026-12-01).
     Then the chat shows what the screen showed, not what the processor said. No step, allowed
     or not, acts on ANOMANDER itself, System Settings, the login and authorization prompts,
     Keychain Access, a password manager or an app the screen does not identify: the app refuses
