@@ -66,6 +66,10 @@ const es = {
     stopped: 'Parado',
     failing: 'Se ha cerrado',
     notConfigured: 'Falta configurarlo',
+    /** S1 (0.2 audit): it runs, but a model the setup names is not in pi-ai's catalogue. */
+    modelUnavailable: 'Falta un modelo',
+    modelUnavailableDetail: (models: readonly string[]) =>
+      `El modelo guardado (${models.join(', ')}) ya no está disponible. Elige otro en Configuración. Mientras, solo sigue funcionando lo que no usa la IA, como los recordatorios.`,
 
     /** DK-1 AC2: the shell is already starting it again. */
     failingDetail: 'ANOMANDER se ha cerrado solo. Arrancando otra vez…',
@@ -789,6 +793,9 @@ const en: Strings = {
     stopped: 'Stopped',
     failing: 'Closed unexpectedly',
     notConfigured: 'Not set up yet',
+    modelUnavailable: 'A model is missing',
+    modelUnavailableDetail: (models: readonly string[]) =>
+      `The saved model (${models.join(', ')}) is no longer available. Choose another one in Settings. Meanwhile, only what needs no AI keeps working, such as reminders.`,
 
     failingDetail: 'ANOMANDER closed on its own. Starting it again…',
     reasons: {

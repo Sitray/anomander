@@ -16,10 +16,27 @@ export interface StatusView {
   error: string | null;
 }
 
-export const describeStatus = ({ state, reason, lastError }: DaemonStatus): StatusView => {
+/**
+ * `unavailableModels`: S1 (0.2 audit), the models the setup names that the running daemon says
+ * pi-ai's catalogue lacks; it runs, but nothing that needs the model does, so it is not "running"
+ * as ever: the setup is where to pick another.
+ */
+export const describeStatus = (
+  { state, reason, lastError }: DaemonStatus,
+  unavailableModels: readonly string[] = [],
+): StatusView => {
   const { status } = strings;
   switch (state) {
     case 'running':
+      if (unavailableModels.length > 0) {
+        return {
+          tone: 'alert',
+          title: status.modelUnavailable,
+          detail: status.modelUnavailableDetail(unavailableModels),
+          action: 'configure',
+          error: null,
+        };
+      }
       return { tone: 'on', title: status.running, detail: null, action: 'stop', error: null };
     case 'starting':
       return { tone: 'busy', title: status.starting, detail: null, action: 'stop', error: null };

@@ -96,6 +96,8 @@ export interface ChatOptions {
    * again, `false` when it was already there. Absent where the window cannot add one.
    */
   addWebSearch?: () => Promise<boolean>;
+  /** S1 (0.2 audit): what the daemon says of the models pi-ai's catalogue lacks (`ChatClient`). */
+  onModelsUnavailable?: (models: string[]) => void;
 }
 
 /** DK-11 AC13: a request to ask again once the daemon that reads the new connection is there. */
@@ -225,6 +227,8 @@ export const useChat = (channel: LocalChannel | null, options: ChatOptions = {})
         ),
       // DK-22: what ANOMANDER sent unasked is said in the chat and notified as an answer is.
       // B81: a text sent while a login waits may be its code (DK-4 AC7).
+      // S1: the window's status says when the saved model is gone.
+      onModelsUnavailable: (models) => latest.current.onModelsUnavailable?.(models),
       onLoginWaiting: (waiting) => {
         loginWaits.current = waiting;
       },

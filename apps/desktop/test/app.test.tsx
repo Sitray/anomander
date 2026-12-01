@@ -107,6 +107,32 @@ const open = async (snapshot: Snapshot) => {
 const setupHeading = () => screen.queryByRole('heading', { name: strings.setup.title });
 const composer = (): HTMLTextAreaElement => screen.getByLabelText(strings.chat.message);
 
+describe('S1: a saved model pi-ai no longer lists', () => {
+  it('says the model is gone instead of running, asks for another, and forgets it with the connection', async () => {
+    await open(runningSnapshot());
+    const socket = FakeWebSocket.last;
+    act(() => socket.open());
+    expect(screen.getByRole('status').textContent).toBe(strings.status.running);
+
+    act(() =>
+      socket.receive({ type: 'models_unavailable', inReplyTo: null, models: ['openai/o3-mini'] }),
+    );
+
+    // The setup has a status of its own: the daemon's is the header's.
+    const daemonStatus = () => within(screen.getByRole('banner')).getByRole('status');
+    expect(daemonStatus().textContent).toBe(strings.status.modelUnavailable);
+    expect(
+      screen.getByText(strings.status.modelUnavailableDetail(['openai/o3-mini'])),
+    ).toBeTruthy();
+    // The one thing to do is to pick another model: the setup opens by itself.
+    expect(setupHeading()).not.toBeNull();
+
+    // The daemon is gone: what it said of its models no longer holds.
+    act(() => socket.drop());
+    expect(daemonStatus().textContent).toBe(strings.status.running);
+  });
+});
+
 describe('opening', () => {
   it('shows the daemon running and connects the chat with the channel of the shell', async () => {
     await open(runningSnapshot());

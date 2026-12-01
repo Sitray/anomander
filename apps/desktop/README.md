@@ -349,6 +349,13 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   local channel is its only front door. Without Telegram and without a model it is
   `not_configured`. `apply_setup` (`src-tauri/src/setup.rs`) and the setup screen refuse half of
   Telegram; a token stored before counts as typed, and an empty chat ID leaves it unused.
+- **A saved model pi-ai no longer lists** (S1 of the 0.2 audit, as pi-ai 1.7 dropped
+  `openai/o3-mini`) cannot be seen by the shell, which spawns the daemon as usual. The daemon
+  keeps its store and the jobs that need no model, and pushes `models_unavailable` on every
+  connection of the local channel. The chat client hands it up to `App`, which shows "Falta un
+  modelo" with the model's name instead of "En marcha" and opens the setup by itself; the status
+  goes back to the shell's own once the connection closes. The tray still says the daemon is
+  running: it reads only the shell's status.
 - **Secrets** typed in the setup screen, or as a value in the connections screen, stay in
   uncontrolled fields and a ref, never in React state or a DOM attribute, and are dropped once
   saved. Stored secrets are never sent to the window: it only knows whether each one is stored.
