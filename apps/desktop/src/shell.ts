@@ -275,8 +275,9 @@ export const shell = {
    * until `reveal`. `permitted` says the principal allowed it; without it the shell performs it
    * only when the screen shows a routine step (T1b). Rejects, and then nothing was done, with
    * `computer_permission` or `screen_permission` when macOS does not allow it,
-   * `computer_careful[:<role>:<name>]` when the screen shows a step of care nobody allowed, or
-   * `computer_blocked:<app>` when it targets an app ANOMANDER never acts on.
+   * `computer_careful[:<role>:<name>]` when the screen shows a step of care nobody allowed,
+   * `computer_blocked:<app>` when it targets an app ANOMANDER never acts on, or
+   * `computer_unidentified` when the app in front cannot be identified, allowed or not.
    */
   performAction: (
     action: ComputerAction,
