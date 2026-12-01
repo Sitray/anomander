@@ -164,14 +164,24 @@ impl AxElement {
 /// A click on the element under the point (first) or its ancestors (after it): it presses the
 /// nearest control, named by its own text or the text inside it. Nothing read is of care, and
 /// neither is a chain of containers only, as a focus that reads as a group is (`careful_return`).
+/// Without a control, any element named with a word of care is: a web page's button is often a
+/// `div` whose text or icon is all there is to read.
 pub fn careful_click(chain: &[AxElement]) -> bool {
     let Some(pressable) = chain.iter().position(AxElement::is_pressable) else {
         return chain
             .iter()
-            .all(|element| CONTAINER_ROLES.contains(&element.role.as_str()));
+            .all(|element| CONTAINER_ROLES.contains(&element.role.as_str()))
+            || named_with_care(chain).is_some();
     };
     let label = pressed_label(chain, pressable);
     label.is_empty() || is_careful_text(&label)
+}
+
+/// The first element of `chain` whose own name has a word of care.
+fn named_with_care(chain: &[AxElement]) -> Option<&AxElement> {
+    chain
+        .iter()
+        .find(|element| is_careful_text(&element.label()))
 }
 
 /// The text of the pressable element at `pressable` in `chain` and of the elements inside it.
@@ -217,12 +227,13 @@ pub fn types_like_text(key: &str) -> bool {
 }
 
 /// What the screen shows at a click, for the principal: the control it presses, or else the
-/// element under the point. `None` when nothing was read.
+/// element named with a word of care, or else the element under the point. `None` when nothing
+/// was read.
 pub fn seen_at_click(chain: &[AxElement]) -> Option<Seen> {
     let first = chain.first()?;
     Some(match chain.iter().position(AxElement::is_pressable) {
         Some(pressable) => Seen::new(&chain[pressable].role, &pressed_label(chain, pressable)),
-        None => Seen::new(&first.role, &first.label()),
+        None => Seen::of(named_with_care(chain).unwrap_or(first)),
     })
 }
 
@@ -352,13 +363,36 @@ mod tests {
             "AXTextField",
             "Barra de direcciones"
         )]));
-        // A word of care outside anything pressable is not a press.
-        assert!(!careful_click(&[element("AXStaticText", "Enviar")]));
+        // Text or an image outside anything pressable, named with no word of care.
         assert!(!careful_click(&[
-            element("AXStaticText", "Enviar"),
+            element("AXStaticText", "Recibidos"),
             element("AXGroup", ""),
             element("AXWindow", "Correo"),
         ]));
+        assert!(!careful_click(&[element("AXImage", "Logo")]));
+    }
+
+    #[test]
+    fn a_word_of_care_outside_anything_pressable_is_careful() {
+        // A web page's button is often a `div`: its text or its icon is all there is to read.
+        assert!(careful_click(&[element("AXStaticText", "Enviar")]));
+        assert!(careful_click(&[
+            element("AXStaticText", "Enviar"),
+            element("AXGroup", ""),
+            element("AXWebArea", "Correo"),
+            element("AXWindow", "Correo"),
+        ]));
+        let icon = AxElement {
+            role: "AXImage".into(),
+            description: Some("Eliminar".into()),
+            ..AxElement::default()
+        };
+        assert!(careful_click(&[icon.clone(), element("AXGroup", "")]));
+        // And what the principal is shown is the element that said it.
+        assert_eq!(
+            seen_at_click(&[element("AXGroup", ""), icon, element("AXWindow", "Correo")]),
+            Some(Seen::new("AXImage", "Eliminar"))
+        );
     }
 
     #[test]

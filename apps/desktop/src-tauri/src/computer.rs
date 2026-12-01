@@ -1035,7 +1035,7 @@ mod tests {
         // Text, a field or a routine button says what is there: still without asking.
         for chain in [
             vec![
-                element("AXStaticText", "Enviar"),
+                element("AXStaticText", "Recibidos"),
                 element("AXGroup", ""),
                 element("AXWindow", "Correo"),
             ],
@@ -1084,5 +1084,80 @@ mod tests {
             guarded(outside, false, &send),
             Err("the action points outside the screen".into())
         );
+    }
+
+    // The independent verifier's probes, kept as regression tests.
+
+    /// A click on `first` in a web page that reads as groups up to its window.
+    fn web_chain(first: AxElement) -> Shown {
+        Shown {
+            under: Some(vec![
+                first,
+                element("AXGroup", ""),
+                element("AXWebArea", "Correo"),
+                element("AXWindow", "Correo"),
+            ]),
+            ..shown(element("AXGroup", ""), element("AXGroup", ""))
+        }
+    }
+
+    #[test]
+    fn probe_click_on_div_button_text_of_care_asks() {
+        let screen = web_chain(element("AXStaticText", "Enviar"));
+        assert_eq!(
+            guarded(CLICK_ON_SEARCH, false, &screen),
+            Err(format!("{CAREFUL}:AXStaticText:Enviar"))
+        );
+    }
+
+    #[test]
+    fn probe_click_on_icon_of_care_asks() {
+        let screen = web_chain(AxElement {
+            role: "AXImage".into(),
+            description: Some("Eliminar".into()),
+            ..AxElement::default()
+        });
+        assert_eq!(
+            guarded(CLICK_ON_SEARCH, false, &screen),
+            Err(format!("{CAREFUL}:AXImage:Eliminar"))
+        );
+    }
+
+    #[test]
+    fn probe_click_on_benign_static_text_stays_routine() {
+        let screen = web_chain(element("AXStaticText", "Recibidos"));
+        assert_eq!(
+            guarded(CLICK_ON_SEARCH, false, &screen).unwrap(),
+            ["click 720 90 false"]
+        );
+    }
+
+    #[test]
+    fn probe_shift_backspace_off_field_asks() {
+        let screen = shown(element("AXGroup", ""), element("AXTable", "Mensajes"));
+        let json = r#"{"kind":"key","key":"backspace","modifiers":["shift"]}"#;
+        assert_eq!(
+            guarded(json, false, &screen),
+            Err(format!("{CAREFUL}:AXTable:Mensajes"))
+        );
+    }
+
+    #[test]
+    fn probe_letter_on_static_text_focus_asks() {
+        let screen = shown(element("AXGroup", ""), element("AXStaticText", "Hola"));
+        assert_eq!(
+            guarded(&bare("e"), false, &screen),
+            Err(format!("{CAREFUL}:AXStaticText:Hola"))
+        );
+    }
+
+    #[test]
+    fn probe_unidentified_refuses_permitted_modified_key() {
+        let screen = Shown {
+            app: None,
+            ..shown(element("AXGroup", ""), element("AXTextField", "x"))
+        };
+        let copy = r#"{"kind":"key","key":"c","modifiers":["cmd"]}"#;
+        assert_eq!(guarded(copy, true, &screen), Err(UNIDENTIFIED.into()));
     }
 }

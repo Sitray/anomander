@@ -208,8 +208,10 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   element with its window's default button for keys and text. `perform_action` takes
   `permitted`, which the window sets only after "Permitir". A step nobody permitted is performed
   only when the screen shows a routine one (`computer/risk.rs`): a click on a control whose name
-  is of care (or says nothing), a click where only containers were read (groups, a web area, a
-  scroll area, up to the window: a page without its accessibility), Enter or Space anywhere but
+  is of care (or says nothing), a click on no control where only containers were read (groups,
+  a web area, a scroll area, up to the window: a page without its accessibility) or where any
+  element read is named with a word of care (a web page's `div` button: its text "Enviar" or
+  its icon "Eliminar"), Enter or Space anywhere but
   in a search or address field (its subrole `AXSearchField`, or a name or hint with search,
   buscar, búsqueda, dirección, address or URL, and not a mail address), text typed, and
   Backspace, a letter or a digit pressed alone or with Shift, anywhere but into a field (they

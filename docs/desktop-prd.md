@@ -189,7 +189,8 @@ and keep its secrets in the operating system instead of a text file.
     right before a step nobody allowed, it reads the screen itself (the Accessibility element
     under the point, or the one with the focus and its window's default button) and asks for it
     instead when what is there is of care: a click on a control named with the same words, or
-    one that says nothing; Enter or Space anywhere but in a search or address field (a web form,
+    one that says nothing, and a click on no control where any element read is named with them
+    (a web page's button is often only text or an icon); Enter or Space anywhere but in a search or address field (a web form,
     a terminal or a message box sends on Enter); text typed, and Backspace, a letter or a digit
     pressed alone or with Shift, anywhere but into a field (elsewhere they are shortcuts: Mail's
     Backspace deletes the selected message, Gmail's E archives); and any step whose element
