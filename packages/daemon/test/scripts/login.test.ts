@@ -17,7 +17,8 @@ const run = (args: string[], env: Record<string, string> = {}) =>
     timeout: 20_000,
   });
 
-describe('the login script in shell mode', () => {
+// Each test starts the script with `node`: more than Vitest's 5 s default under a full parallel run.
+describe('the login script in shell mode', { timeout: 20_000 }, () => {
   it('offers the accounts the shell lists (login.rs ACCOUNTS and LOGOUT_ACCOUNTS)', () => {
     expect(LOGIN_ACCOUNTS.map(({ providerId }) => providerId)).toEqual(['openai', 'kimi-coding']);
     expect(LOGOUT_ACCOUNTS.map(({ providerId }) => providerId)).toEqual([

@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cachedArchive,
@@ -209,7 +210,9 @@ describe('when it stages', () => {
   });
 
   it('stages nothing and prints nothing when imported', () => {
-    const run = node('--input-type=module', '-e', `await import(${JSON.stringify(script)});`);
+    // `import()` takes a URL: a Windows path such as `D:\…` would be read as the scheme `d:`.
+    const url = pathToFileURL(script).href;
+    const run = node('--input-type=module', '-e', `await import(${JSON.stringify(url)});`);
 
     expect(run.status).toBe(0);
     expect(run.stdout + run.stderr).toBe('');
