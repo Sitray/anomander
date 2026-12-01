@@ -95,6 +95,11 @@ jobs:
         working-directory: apps/desktop
         run: pnpm tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json
 
+      # The exe must carry the manifest `build.rs` embeds, or the installed app cannot start.
+      - name: the app carries its Windows manifest
+        shell: pwsh
+        run: ./scripts/check-windows-manifest.ps1 apps/desktop/src-tauri/target/release
+
       - name: upload the installer and its SHA-256
         working-directory: apps/desktop/src-tauri/target/release/bundle/nsis
         env:
