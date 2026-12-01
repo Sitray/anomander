@@ -9,3 +9,8 @@ allowBuilds:
 # A version is installed only once it has been published for a day (1440 minutes): a compromised
 # release is usually pulled within hours. Set here, it is strict: no younger fallback.
 minimumReleaseAge: 1440
+# GHSA-ghv9-86vm-4v8m: cross-spawn before 7.1.0 lets a crafted argument inject commands when it
+# spawns a batch file on Windows, which is how MCP servers often start there. The MCP SDK still
+# asks for ^7.0.x; this lifts every copy to a fixed release.
+overrides:
+  'cross-spawn@>=7.0.0 <7.1.0': ^7.1.2
