@@ -28,7 +28,7 @@ import {
   saveMemory,
 } from '../../src/store/memory.ts';
 
-// R-23 AC7 (audit of 2026-12-01): forgetting a memory and erasing the conversation apply the same
+// R-23 AC7: forgetting a memory and erasing the conversation apply the same
 // erasure to every backup copy beside the database, daily and pre-migration, so "erased for real"
 // holds there too and the copies stay usable recovery points.
 

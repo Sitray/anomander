@@ -68,7 +68,7 @@ const namePattern = (file: string, labels: string): RegExp =>
 const ANY_BACKUP = 'v\\d+|daily';
 
 /**
- * R-23 AC7 (audit of 2026-12-01): one or more backup copies kept what an erase took from the
+ * R-23 AC7: one or more backup copies kept what an erase took from the
  * database. The database itself was erased; each copy that failed was left exactly as it was. The
  * message names how many copies failed and their error codes, never a path, which may name the
  * principal.
@@ -90,7 +90,7 @@ export class BackupsNotErasedError extends Error {
 }
 
 /**
- * R-23 AC7 (audit of 2026-12-01): applies `erase`, the same erase the database just had, to every
+ * R-23 AC7: applies `erase`, the same erase the database just had, to every
  * backup copy beside it, daily and taken before migrations, so what a forget erases survives in no
  * copy while the copies stay recovery points. Each copy is first opened read-only and asked
  * `needs`: a copy with nothing to erase is never written, nor its mode changed. Otherwise `erase`

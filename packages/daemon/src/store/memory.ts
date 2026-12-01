@@ -374,7 +374,7 @@ const forgetMemoryAndItsTurnsIn = (db: Database.Database, id: number): boolean =
  * memories are left alone. `onForgotten` runs in that transaction when one was forgotten (B83: a
  * "Sí" marks there that it erased). Returns the ids forgotten.
  *
- * R-23 AC7 (audit of 2026-12-01): then every backup copy beside the database gets the same erase
+ * R-23 AC7: then every backup copy beside the database gets the same erase
  * for each of `ids` it holds as the same memory, current there, whether or not it was still current
  * here: a "Sí" pressed again after a copy failed (B55) reaches that copy. Throws
  * `BackupsNotErasedError`, once the database is erased, when a copy could not be.

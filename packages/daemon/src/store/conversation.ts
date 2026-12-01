@@ -101,8 +101,8 @@ export const conversationErasures = (db: Database.Database): number => erasures.
 
 /**
  * S5, S6: erases every message. Then the WAL is checkpointed and truncated, as a forgotten
- * memory's is (R-23 AC7): with `secure_delete` on, the freed pages hold zeros. Then (R-23 AC7,
- * audit of 2026-12-01) every backup copy beside the database that has a stored conversation gets
+ * memory's is (R-23 AC7): with `secure_delete` on, the freed pages hold zeros. Then (R-23 AC7)
+ * every backup copy beside the database that has a stored conversation gets
  * the same erase; it throws `BackupsNotErasedError`, once the database is erased, when a copy
  * could not be. Returns how many were erased from the database.
  */
