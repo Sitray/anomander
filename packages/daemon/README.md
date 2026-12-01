@@ -885,8 +885,10 @@ call is a gap (`src/setup/setup-guide.ts`), sent as S-70 with one line per gap:
   saved, as 1.7 dropped `openai/o3-mini`) starts the full daemon with `modelGaps`: the store,
   its migrations, the read API, the app's views and every scheduled job run as ever, but every
   turn answers the guide, a probe answers `model_unknown`, a receipt queued for the budget waits
-  with its images instead of being read, and each connection of the desktop app gets a
-  `models_unavailable` event, so its window says the model is gone instead of "En marcha".
+  with its images instead of being read, it logs `anomander models unavailable: <models>` before
+  the local channel listens (the desktop app's shell reads it for its menu bar), and each
+  connection of the desktop app gets a `models_unavailable` event, so its window says the model
+  is gone instead of "En marcha".
 - **Connection gaps**, found on every message by `createConnectionGaps` with pi-ai's `checkAuth`:
   a provider of either model with no login and no API key (S-73). The full daemon replies the
   guide instead of calling the processor, so a `/login` completes setup without a restart.

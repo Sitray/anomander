@@ -69,6 +69,11 @@ export const startAnomander = <M>(config: Config, deps: AnomanderDeps<M>): Anoma
   })();
   // B52: the path may name the principal (§16), so the log leaves it out.
   logger.info(`anomander store ready (${applied} migrations applied)`);
+  // S1 (0.2 audit): the desktop app's shell reads this line (`src-tauri/src/daemon/output.rs`), so
+  // its menu never says ANOMANDER is running as ever. Before the local channel listens.
+  if (unavailableModels.length > 0) {
+    logger.info(`anomander models unavailable: ${unavailableModels.join(' ')}`);
+  }
 
   // R-13 AC2: S-12 goes out unasked through `notify`, which needs the bot, while the bot needs the
   // handlers that offer it; it is bound below, before the bot starts polling.

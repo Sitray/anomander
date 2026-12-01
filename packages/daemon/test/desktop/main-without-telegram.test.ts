@@ -157,6 +157,11 @@ describe('main.ts without Telegram', () => {
       : run({ ...models, ANOMANDER_LOCAL_TOKEN: TOKEN, ANOMANDER_LOCAL_PORT: String(port) });
     await started.printed(`anomander local channel listening on 127.0.0.1:${port}`);
     expect(started.output()).toMatch(/anomander store ready \(\d+ migrations applied\)/);
+    // The line the shell reads (`apps/desktop/src-tauri/src/daemon/output.rs`), before it listens.
+    expect(started.output()).toContain(`anomander models unavailable: ${gone}\n`);
+    expect(started.output().indexOf('anomander models unavailable')).toBeLessThan(
+      started.output().indexOf('anomander local channel listening'),
+    );
     expect(existsSync(join(scratch, 'anomander.db'))).toBe(true);
 
     const socket = new WebSocket(`ws://127.0.0.1:${port}`, [LOCAL_CHANNEL_PROTOCOL, TOKEN]);

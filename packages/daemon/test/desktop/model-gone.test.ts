@@ -164,6 +164,8 @@ describe('S1: a saved model pi-ai no longer lists', () => {
     const daemon = start();
     await daemon.started;
     expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^anomander store ready \(/));
+    // The shell reads this line, so its menu never says ANOMANDER is running as ever.
+    expect(logger.info).toHaveBeenCalledWith(`anomander models unavailable: ${GONE}`);
 
     // The app connects: the reminder that was due goes out, as on any other connection.
     const app = await connectApp(daemon);
@@ -240,5 +242,6 @@ describe('S1: a saved model pi-ai no longer lists', () => {
     const app = await connectApp(anomander);
     await app.ask({ type: 'expenses', id: 'e1' });
     expect(app.events.map((event) => event.type)).toEqual(['expenses']);
+    expect(JSON.stringify(logger.info.mock.calls)).not.toContain('models unavailable');
   });
 });
