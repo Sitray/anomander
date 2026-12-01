@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLocale } from '../src/locale.ts';
-import { isCurrency, setCurrency } from '../src/money.ts';
+import { hasCents, isCurrency, setCurrency } from '../src/money.ts';
 import { formatAmount, strings } from '../src/strings.ts';
 
 // DK-25 (B15): one shared formatter says every amount in its own currency, in the language of
@@ -45,5 +45,17 @@ describe('amounts in their currency', () => {
     expect(isCurrency('usd')).toBe(false);
     expect(isCurrency('XYZ')).toBe(false);
     expect(() => setCurrency('XYZ')).toThrow('not an ISO 4217 currency: XYZ');
+  });
+
+  it('says which currencies have cents by one list, whatever ICU the runtime carries', () => {
+    expect(hasCents('EUR')).toBe(true);
+    expect(hasCents('USD')).toBe(true);
+    expect(hasCents('JPY')).toBe(false);
+    expect(hasCents('BHD')).toBe(false);
+    // ICU 78 (official Node 24, the one the app bundles) writes the rupee without decimals; ICU 79
+    // (Homebrew's Node) writes it with two. It is refused on both, so the daemon, the window and
+    // the shell agree on any machine.
+    expect(hasCents('PKR')).toBe(false);
+    expect(hasCents('XYZ')).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDailyBackup } from '../../src/backup/daily-backup.ts';
@@ -50,7 +50,7 @@ describe('B52 prune probes', () => {
     put(...future);
     const written = backupDatabaseDaily(db, NOW);
     const left = files().filter((n) => n.includes('backup-daily'));
-    expect(left).toEqual([...future.slice(2), written.split('/').pop()].sort());
+    expect(left).toEqual([...future.slice(2), basename(written)].sort());
   });
 
   it('clock behind: 7 real daily copies all stamped after now keep 6 of them beside the new one', () => {
@@ -59,7 +59,7 @@ describe('B52 prune probes', () => {
     put(...real);
     const written = backupDatabaseDaily(db, NOW);
     const left = files().filter((n) => n.includes('backup-daily'));
-    expect(left).toEqual([...real.slice(1), written.split('/').pop()].sort());
+    expect(left).toEqual([...real.slice(1), basename(written)].sort());
   });
 
   it('clock behind for 3 runs in a row: each run deletes exactly one copy, the history stays', () => {
@@ -70,7 +70,7 @@ describe('B52 prune probes', () => {
     const written: string[] = [];
     for (let run = 0; run < 3; run += 1) {
       const at = new Date(NOW.getTime() + run * 86_400_000);
-      written.push(backupDatabaseDaily(db, at).split('/').pop() ?? '');
+      written.push(basename(backupDatabaseDaily(db, at)));
       const left = files().filter((n) => n.includes('backup-daily'));
       // 7 copies before the run and 7 after it: the new one in, exactly one out.
       expect(left).toHaveLength(7);
@@ -85,7 +85,7 @@ describe('B52 prune probes', () => {
     put(...real);
     const written = backupDatabase(db, 4, NOW);
     expect(files().filter((n) => /backup-v\d/.test(n))).toEqual(
-      [...real.slice(1), written.split('/').pop()].sort(),
+      [...real.slice(1), basename(written)].sort(),
     );
   });
 
@@ -130,7 +130,7 @@ describe('B52 prune probes', () => {
     put(mig(1, day(-3)), mig(2, day(-2)), mig(3, day(-1)), mig(4, day(10)), ...dailies);
     const written = backupDatabase(db, 5, NOW);
     expect(files().filter((n) => /backup-v\d/.test(n))).toEqual(
-      [mig(2, day(-2)), mig(3, day(-1)), written.split('/').pop()].sort(),
+      [mig(2, day(-2)), mig(3, day(-1)), basename(written)].sort(),
     );
     for (const d of dailies) expect(files()).toContain(d);
   });

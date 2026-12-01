@@ -92,7 +92,9 @@ describe('/exportar over Telegram (R-29 AC3)', () => {
     const exportsDir = join(scratch, 'exports');
     const [folder] = readdirSync(exportsDir);
     expect(folder).toBe('20261124T103000Z');
-    expect(statSync(join(exportsDir, folder ?? '', 'ledger.json')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(exportsDir, folder ?? '', 'ledger.json')).mode & 0o777).toBe(0o600);
+    }
     expect(complete).not.toHaveBeenCalled();
   });
 

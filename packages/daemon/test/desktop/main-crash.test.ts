@@ -4,6 +4,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { exitCodes } from '@anomander/protocol';
 import { type FakeTelegramApi, startFakeTelegramApi } from '@anomander/telegram/fake-telegram-api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -60,7 +61,9 @@ const crash = async (
   } = {},
 ) => {
   const port = await freePort();
-  const preloads = [CRASH, ...imports].flatMap((path) => ['--import', path]);
+  // `--import` takes a module specifier: a Windows path such as `D:\…` would be read as the
+  // scheme `d:`, so each preload goes as its `file:` URL.
+  const preloads = [CRASH, ...imports].flatMap((path) => ['--import', pathToFileURL(path).href]);
   const child = spawn(process.execPath, [...preloads, MAIN], {
     cwd: scratch,
     env: {
