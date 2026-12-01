@@ -40,9 +40,10 @@ export interface Notice {
   show(state: NoticeState): void;
 }
 
+// The two interlaced links of the logo (`src-tauri/icons/icon.svg`), in one colour.
 const MARK = `<svg class="mark" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="${noticeText.brand}" focusable="false">
-  <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" />
-  <circle cx="8" cy="8" r="2.5" fill="currentColor" />
+  <path fill="currentColor" d="M12.75 6.78A5.9 5.9 0 1 0 12.13 9.48A1.88 1.88 0 0 0 9.85 9.34A3.9 3.9 0 1 1 10.72 6.38A4.52 4.52 0 0 1 12.75 6.78Z" />
+  <path fill="currentColor" d="M7.47 13.14A4.1 4.1 0 1 0 6.84 10.33A3.48 3.48 0 0 0 9.03 9.56A2.3 2.3 0 1 1 9.39 12.64A6.32 6.32 0 0 1 7.47 13.14Z" />
 </svg>`;
 
 /**
