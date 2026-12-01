@@ -917,11 +917,12 @@ interface AlwaysAllowedProps {
 
 /** DK-24 AC3: a server's tools allowed always, each with "Quitar"; nothing when it has none. */
 function AlwaysAllowed({ server, grants, disabled, onRevoke }: AlwaysAllowedProps) {
+  const covers = useId();
   if (grants.length === 0) return null;
   return (
     <span className="server-grants">
       <span className="server-grants-label">{text.alwaysAllowed}</span>
-      <ul aria-label={text.alwaysAllowedIn(server)}>
+      <ul aria-label={text.alwaysAllowedIn(server)} aria-describedby={covers}>
         {grants.map((grant) => (
           <li key={grant.id}>
             <span className="server-grant-tool">{grant.tool}</span>
@@ -937,6 +938,10 @@ function AlwaysAllowed({ server, grants, disabled, onRevoke }: AlwaysAllowedProp
           </li>
         ))}
       </ul>
+      {/* S3: what "Permitir siempre" covers. */}
+      <span id={covers} className="server-grants-note">
+        {text.alwaysAllowedCovers}
+      </span>
     </span>
   );
 }

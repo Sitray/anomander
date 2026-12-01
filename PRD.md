@@ -588,11 +588,14 @@ Amounts are formatted with `Intl.NumberFormat('es-ES', { style: 'currency', curr
 | S-185 | `No se han podido leer las herramientas siempre permitidas.` (DK-24 AC3) |
 | S-186 | `No se ha quitado. Inténtalo otra vez.` (DK-24 AC3) |
 | S-187 | `Se ha perdido la conexión con ANOMANDER y no sé si se ha quitado. Vuelve a abrir Conexiones para verlo.` (DK-24 AC3) |
+| S-188 | `«Permitir siempre» deja usar «{herramienta}» de «{servidor}» sin preguntarte mientras la tarea no haya leído nada de una herramienta; después te pregunto otra vez.` (DK-24 AC2, below the JSON of a call that offers "Permitir siempre") |
+| S-189 | `Tienes «Permitir siempre» para esta herramienta, pero te pregunto porque esta tarea ya ha leído lo que respondió una herramienta, y eso pudo pedir esta llamada.` (DK-24 AC2, below the JSON of a granted call that asks again) |
 | S-190 | `Se aplican cuando ANOMANDER vuelve a arrancar, que es al guardar.` (desktop PRD DK-25 AC5: under "Zona horaria y moneda" in Configuración) |
 | S-191 | `Las fechas de tus gastos y la hora de tus recordatorios.` (DK-25 AC5, under "Zona horaria") |
 | S-192 | `La de los gastos nuevos. Los que ya están guardados siguen en la suya: no se convierten.` (DK-25 AC5, under "Moneda") |
 | S-193 | `Su código ISO 4217, de tres letras, como SEK. Ha de tener céntimos.` (DK-25 AC5, under "Código de la moneda") |
 | S-194 | `Escribe el código de una moneda que exista y tenga céntimos (dos decimales), como SEK.` (DK-25 AC6: a code that is not a currency, or one without two decimals) |
+| S-195 | `Se usan sin preguntarte hasta que la tarea lee lo que respondió una herramienta; desde ahí, te preguntan.` (DK-24 AC3, in "Conexiones" under the tools allowed always) |
 | S-200 | `Vale, no olvido nada más, pero parte ya estaba olvidado y no puedo recuperarlo.` (R-23 AC6: `No` after a `Sí` that failed once it had forgotten part of it) |
 | S-201 | `Vale, no borro nada más, pero parte ya estaba borrado y no puedo recuperarlo.` (desktop PRD DK-14 AC4: `No` after a `Sí` that failed once it had erased the actions) |
 

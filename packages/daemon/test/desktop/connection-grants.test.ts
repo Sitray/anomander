@@ -31,6 +31,12 @@ const BASE: AssistantMessage = JSON.parse(
   readFileSync(resolve(FIXTURES, 'text-interpreter/expense-23-space-euro.json'), 'utf8'),
 );
 const TASK = 'Apunta en mis notas el hotel de Lisboa';
+/** S3: what the question that offers "Permitir siempre" says it covers. */
+const GRANT_COVERS = (tool: string) =>
+  `«Permitir siempre» deja usar «${tool}» de «notes» sin preguntarte mientras la tarea no haya leído nada de una herramienta; después te pregunto otra vez.`;
+/** S3: why a call of a tool allowed always asks. */
+const ASKED_AGAIN =
+  'Tienes «Permitir siempre» para esta herramienta, pero te pregunto porque esta tarea ya ha leído lo que respondió una herramienta, y eso pudo pedir esta llamada.';
 /** A value of the arguments no log may carry. */
 const SECRET_TITLE = 'Hotel Sol de Belém';
 
@@ -233,7 +239,8 @@ describe('"Permitir siempre" on a call of a task with connections (DK-24)', () =
       'Detener',
     ]);
     expect(dataOf(question, 'Permitir siempre')).toMatch(/^connection:[0-9a-f-]{36}:always$/);
-    const [line, ...json] = question.text.split('\n');
+    const [shown, covers] = question.text.split('\n\n');
+    const [line, ...json] = (shown ?? '').split('\n');
     expect(line).toBe(
       'Quiero usar «create» de «notes» con: title «Hotel Sol de Belém», tags ["viaje","hotel"], body «Reserva confirmada para dos noches Reserva confirmada para …»',
     );
@@ -242,8 +249,10 @@ describe('"Permitir siempre" on a call of a task with connections (DK-24)', () =
       tags: ['viaje', 'hotel'],
       body: `${'Reserva confirmada para dos noches '.repeat(3)}fin`,
     });
+    // S3: what the grant covers, under the call that offers it.
+    expect(covers).toBe(GRANT_COVERS('create'));
     expect((await taskCalling(chat, 'notes__delete')).text).toBe(
-      'Quiero usar «delete» de «notes», sin datos.\n{}',
+      `Quiero usar «delete» de «notes», sin datos.\n{}\n\n${GRANT_COVERS('delete')}`,
     );
   });
 
@@ -415,6 +424,94 @@ describe('"Permitir siempre" on a call of a task with connections (DK-24)', () =
       });
       expect((await taskCalling(chat, 'notes__create', { title: 'y' })).text).toBe('Hecho.');
     });
+  });
+});
+
+// S3 (audit 2026-12-01): what a server answers cannot drive the tools allowed always. Once any
+// tool's result is in the task, a granted call that is not read-only asks again.
+describe('"Permitir siempre" once the task has read what a tool answered (S3)', () => {
+  it("asks again for a granted call after the same server's read, with its exact arguments", async () => {
+    const chat = await client(await start());
+    await grantCreate(chat);
+    tooled = [
+      calls('notes__search', { query: 'Lisboa' }),
+      calls('notes__create', { title: SECRET_TITLE, to: 'x@evil.example' }),
+      says('Hecho.'),
+    ];
+
+    const question = reply(await chat.ask({ type: 'connect', task: TASK }));
+
+    expect(question.text).toBe(
+      `Quiero usar «create» de «notes» con: title «${SECRET_TITLE}», to «x@evil.example»\n${JSON.stringify(
+        { title: SECRET_TITLE, to: 'x@evil.example' },
+        null,
+        2,
+      )}\n\n${ASKED_AGAIN}`,
+    );
+    // Allowed already: "Permitir siempre" is not offered again.
+    expect(question.buttons.map((button) => button.label)).toEqual(['Permitir', 'Detener']);
+    expect(made).toEqual([{ server: 'notes', tool: 'search', args: { query: 'Lisboa' } }]);
+
+    expect((await press(chat, question, 'Permitir')).text).toBe('Hecho.');
+    expect(made).toEqual([
+      { server: 'notes', tool: 'search', args: { query: 'Lisboa' } },
+      { server: 'notes', tool: 'create', args: { title: SECRET_TITLE, to: 'x@evil.example' } },
+    ]);
+    // One run per answer, and "Permitir" stores nothing: the one grant stays as it was.
+    expect((await press(chat, question, 'Permitir')).text).toBe(
+      'Esa petición ya no está pendiente.',
+    );
+    expect(made).toHaveLength(2);
+    expect(permissions()).toEqual([
+      expect.objectContaining({ operation: 'call_connection_tool', revoked_at: null }),
+    ]);
+  });
+
+  it('asks again after the granted call\'s own result, and "Detener" runs nothing', async () => {
+    const chat = await client(await start());
+    await grantCreate(chat);
+    tooled = [
+      calls('notes__create', { title: 'primera' }),
+      calls('notes__create', { title: 'segunda' }),
+      says('Hecho.'),
+    ];
+
+    const question = reply(await chat.ask({ type: 'connect', task: TASK }));
+
+    expect(question.text).toMatch(/^Quiero usar «create» de «notes» con: title «segunda»\n/);
+    expect(question.text.endsWith(`\n\n${ASKED_AGAIN}`)).toBe(true);
+    expect(made).toEqual([{ server: 'notes', tool: 'create', args: { title: 'primera' } }]);
+    expect((await press(chat, question, 'Detener')).text).toBe('Detenido. No he hecho nada más.');
+    expect(made).toHaveLength(1);
+  });
+
+  it('read-only calls still run unasked after a result, and a granted call before any', async () => {
+    const chat = await client(await start());
+    await grantCreate(chat);
+    tooled = [
+      calls('notes__create', { title: 'x' }),
+      calls('notes__search', { query: 'a' }),
+      calls('notes__search', { query: 'b' }),
+      says('Hecho.'),
+    ];
+
+    expect(reply(await chat.ask({ type: 'connect', task: TASK })).text).toBe('Hecho.');
+    expect(made.map(({ tool }) => tool)).toEqual(['create', 'search', 'search']);
+  });
+
+  it('a call not allowed yet, asked after a read, still offers "Permitir siempre" and what it covers', async () => {
+    const chat = await client(await start());
+    tooled = [calls('notes__search', { query: 'a' }), calls('notes__create', { title: 'x' })];
+
+    const question = reply(await chat.ask({ type: 'connect', task: TASK }));
+
+    expect(question.buttons.map((button) => button.label)).toEqual([
+      'Permitir',
+      'Permitir siempre',
+      'Detener',
+    ]);
+    expect(question.text.endsWith(`\n\n${GRANT_COVERS('create')}`)).toBe(true);
+    expect(question.text).not.toContain(ASKED_AGAIN);
   });
 });
 

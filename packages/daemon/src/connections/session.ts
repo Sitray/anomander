@@ -121,12 +121,16 @@ export const createConnectionSession = (deps: ConnectionSessionDeps): Connection
           label,
           data: `${CONNECTION_BUTTON}${outcome.id}:${answer}`,
         });
-        const always = grant !== undefined && outcome.grantable !== undefined;
+        const offer = grant === undefined ? undefined : outcome.grantable;
         return {
-          text: outcome.text,
+          // S3: the question that offers "Permitir siempre" says what it covers.
+          text:
+            offer === undefined
+              ? outcome.text
+              : `${outcome.text}\n\n${strings.connectionAllowAlwaysCovers(offer.tool, offer.server)}`,
           buttons: [
             button(strings.connectionAllow(), 'allow'),
-            ...(always ? [button(strings.connectionAllowAlways(), 'always')] : []),
+            ...(offer === undefined ? [] : [button(strings.connectionAllowAlways(), 'always')]),
             button(strings.connectionRefuse(), 'refuse'),
           ],
         };

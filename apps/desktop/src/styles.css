@@ -1398,6 +1398,12 @@ button {
   border-top: 0;
 }
 
+/* S3: what "Permitir siempre" covers, on its own line under the tools. */
+.server-grants-note {
+  flex-basis: 100%;
+  color: var(--text-2);
+}
+
 .server-grant-tool {
   font-family: var(--mono);
   overflow-wrap: anywhere;

@@ -76,6 +76,14 @@ describe('the tools allowed always (DK-24 AC3)', () => {
       `delete${text.revokeGrant}`,
     ]);
     expect(screen.getByText(text.alwaysAllowed)).toBeTruthy();
+    // S3: what "Permitir siempre" covers, said where the grants are listed.
+    expect(allowedOf('notes').getAttribute('aria-describedby')).toBeTruthy();
+    expect(
+      document.getElementById(allowedOf('notes').getAttribute('aria-describedby') ?? '')
+        ?.textContent,
+    ).toBe(
+      'Se usan sin preguntarte hasta que la tarea lee lo que respondió una herramienta; desde ahí, te preguntan.',
+    );
     expect(screen.queryByRole('list', { name: text.alwaysAllowedIn('remote') })).toBeNull();
     expect(screen.queryByRole('list', { name: text.alwaysAllowedIn('old') })).toBeNull();
   });
