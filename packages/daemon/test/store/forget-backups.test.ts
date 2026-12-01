@@ -14,7 +14,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { backupDatabase, backupDatabaseDaily } from '../../src/store/backup.ts';
+import {
+  BackupsNotErasedError,
+  backupDatabase,
+  backupDatabaseDaily,
+} from '../../src/store/backup.ts';
 import {
   forgetConversation,
   recordMessages,
@@ -112,6 +116,13 @@ const holdsSecret = (file: string): boolean =>
     (name) => existsSync(name) && readFileSync(name).includes(SECRET),
   );
 const modeOf = (file: string): number => statSync(file).mode & 0o777;
+// File modes are POSIX: Windows has none to check.
+const POSIX = process.platform !== 'win32';
+const expectMode = (file: string, mode: number): void => {
+  if (POSIX) expect(modeOf(file)).toBe(mode);
+};
+// Root reads a file of mode 000 anyway, and Windows has no such mode.
+const noModeZero = process.getuid?.() === 0 || !POSIX;
 const categoriesIn = (file: string) =>
   inCopy(file, (copy) => copy.prepare('SELECT * FROM categories ORDER BY id').all());
 
@@ -131,7 +142,7 @@ describe('forgetting a memory erases it in every backup copy', () => {
       expect(searchedIn(copy, SECRET)).toEqual([]);
       expect(holdsSecret(copy)).toBe(false);
       expect(categoriesIn(copy)).toEqual(categories);
-      expect(modeOf(copy)).toBe(0o600);
+      expectMode(copy, 0o600);
     }
   });
 
@@ -148,7 +159,7 @@ describe('forgetting a memory erases it in every backup copy', () => {
       expect(statusIn(copy, forgotten)).toBe('expired');
       expect(textsIn(copy)).toEqual(['¿cuánto gasté ayer?', '12 €']);
       expect(holdsSecret(copy)).toBe(false);
-      expect(modeOf(copy)).toBe(0o600);
+      expectMode(copy, 0o600);
     }
   });
 
@@ -192,7 +203,7 @@ describe('erasing the conversation erases it in every backup copy', () => {
       expect(textsIn(copy)).toEqual([]);
       expect(memoriesIn(copy)).toEqual([{ id: kept, text: 'Es vegetariano', mode: 'declared' }]);
       expect(holdsSecret(copy)).toBe(false);
-      expect(modeOf(copy)).toBe(0o600);
+      expectMode(copy, 0o600);
     }
   });
 });
@@ -242,13 +253,12 @@ describe('a backup copy taken by an older schema', () => {
     expect(memoriesIn(copy)).toEqual([]);
     expect(statusIn(copy, forgotten)).toBe('expired');
     expect(holdsSecret(copy)).toBe(false);
-    expect(modeOf(copy)).toBe(0o600);
+    expectMode(copy, 0o600);
   });
 });
 
 describe('a backup copy that cannot be erased', () => {
-  // Root reads a file of mode 000 anyway.
-  it.skipIf(process.getuid?.() === 0)(
+  it.skipIf(noModeZero)(
     'fails the erase without naming the file, keeps the copy, and is erased on a retry',
     () => {
       const forgotten = remember(db, `Su clave es ${SECRET}`, `mi clave ${SECRET}`, 'telegram:2');
@@ -294,8 +304,7 @@ describe('a backup copy that cannot be erased', () => {
 });
 
 describe('copies that are damaged, unreadable or left alone', () => {
-  // Root reads a file of mode 000 anyway.
-  it.skipIf(process.getuid?.() === 0)(
+  it.skipIf(noModeZero)(
     'a truncated copy, one of mode 000 and a folder under a backup name stay as they were',
     () => {
       const forgotten = remember(db, `Su clave es ${SECRET}`, `mi clave ${SECRET}`, 'telegram:2');
@@ -321,7 +330,7 @@ describe('copies that are damaged, unreadable or left alone', () => {
 
       expect((failure as Error).message).not.toContain(scratch);
       expect(readFileSync(truncated).equals(cut)).toBe(true);
-      expect(modeOf(unreadable)).toBe(0o000);
+      expectMode(unreadable, 0o000);
       chmodSync(unreadable, 0o600);
       expect(readFileSync(unreadable).equals(full)).toBe(true);
       expect(statSync(folder).isDirectory()).toBe(true);
@@ -337,7 +346,91 @@ describe('copies that are damaged, unreadable or left alone', () => {
 
     expect(forgetConversation(db)).toBe(0);
 
-    expect(modeOf(daily)).toBe(0o400);
+    expectMode(daily, 0o400);
     expect(readFileSync(daily).equals(bytes)).toBe(true);
+    chmodSync(daily, 0o600);
+  });
+});
+
+describe('a copy left mid-write and failures around the copies', () => {
+  it('a copy with a hot journal, left by a daemon stopped mid-write, is recovered and erased', () => {
+    turn(db, `mi clave es ${SECRET}`, 'Anotado.');
+    for (let i = 0; i < 200; i += 1) turn(db, `mensaje ${i} ${'x'.repeat(400)}`, 'Ok.');
+    const [daily] = backUp() as [string, string];
+    const crashed = `${path}.backup-daily-20261120T030000Z`;
+    // A write transaction whose pages spilled into the file, copied with its journal before it
+    // ended, as a daemon killed while erasing a copy leaves it.
+    const writing = new Database(daily);
+    writing.pragma('cache_size = 1');
+    writing.exec('BEGIN IMMEDIATE');
+    writing.exec("UPDATE conversation SET text = text || ' cambiado'");
+    copyFileSync(daily, crashed);
+    copyFileSync(`${daily}-journal`, `${crashed}-journal`);
+    writing.exec('ROLLBACK');
+    writing.close();
+
+    forgetConversation(db);
+
+    expect(existsSync(`${crashed}-journal`)).toBe(false);
+    expect(textsIn(crashed)).toEqual([]);
+    expect(holdsSecret(crashed)).toBe(false);
+    expect(inCopy(crashed, (copy) => copy.pragma('integrity_check', { simple: true }))).toBe('ok');
+  });
+
+  it('a .partial that cannot be deleted fails the erase without a path, and the copies are erased', () => {
+    turn(db, `mi clave es ${SECRET}`, 'Anotado.');
+    const [daily, premigration] = backUp() as [string, string];
+    const partial = `${path}.backup-daily-20261123T040000Z.partial`;
+    mkdirSync(partial);
+    writeFileSync(join(partial, 'inside'), 'x');
+
+    let failure: unknown;
+    try {
+      forgetConversation(db);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(BackupsNotErasedError);
+    expect((failure as Error).message).not.toContain(scratch);
+    expect(textsIn(daily)).toEqual([]);
+    expect(textsIn(premigration)).toEqual([]);
+    expect(storedConversation(db, 10)).toEqual([]);
+  });
+
+  // A folder of mode 300 is listable by root, and Windows has no such mode.
+  it.skipIf(noModeZero)('a folder that cannot be listed fails the erase without a path', () => {
+    turn(db, `mi clave es ${SECRET}`, 'Anotado.');
+    backUp();
+    chmodSync(scratch, 0o300);
+
+    let failure: unknown;
+    try {
+      forgetConversation(db);
+    } catch (error) {
+      failure = error;
+    } finally {
+      chmodSync(scratch, 0o700);
+    }
+
+    expect(failure).toBeInstanceOf(BackupsNotErasedError);
+    expect((failure as Error).message).not.toContain(scratch);
+    expect(storedConversation(db, 10)).toEqual([]);
+  });
+
+  it('"Olvidar" in Memoria fails after erasing the memory and its turns from the database', () => {
+    const forgotten = remember(db, `Su clave es ${SECRET}`, `mi clave es ${SECRET}`, 'telegram:2');
+    turn(db, `mi clave es ${SECRET}`, 'Lo recordaré.');
+    turn(db, '¿cuánto gasté ayer?', '12 €');
+    writeFileSync(`${path}.backup-daily-20261121T030000Z`, 'not a database');
+
+    expect(() => forgetMemoryAndItsTurns(db, forgotten)).toThrow(BackupsNotErasedError);
+
+    expect(listMemories(db)).toEqual([]);
+    expect(storedConversation(db, 10).map(({ text }) => text)).toEqual([
+      '¿cuánto gasté ayer?',
+      '12 €',
+    ]);
+    expect(holdsSecret(path)).toBe(false);
   });
 });

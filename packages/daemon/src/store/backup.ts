@@ -76,12 +76,16 @@ const ANY_BACKUP = 'v\\d+|daily';
 export class BackupsNotErasedError extends Error {
   // Plain fields: Node strips types for the scripts and refuses parameter properties.
   readonly failed: number;
-  readonly copies: number;
+  /** How many copies there were; `null` when the folder could not be listed. */
+  readonly copies: number | null;
 
-  constructor(failed: number, copies: number, reasons: readonly string[]) {
+  constructor(failed: number, copies: number | null, reasons: readonly string[]) {
     super(
-      `the erase was applied to the database but not to ${failed} of ${copies} backup copies ` +
-        `(${reasons.join(', ')}); they were left as they were`,
+      copies === null
+        ? 'the erase was applied to the database but its backup copies could not be listed ' +
+            `(${reasons.join(', ')}); none was erased`
+        : `the erase was applied to the database but not to ${failed} of ${copies} backup copies ` +
+            `(${reasons.join(', ')}); they were left as they were`,
     );
     this.name = 'BackupsNotErasedError';
     this.failed = failed;
@@ -107,9 +111,17 @@ export const eraseInBackups = (db: Database.Database, copyErase: CopyErase): voi
   if (db.memory) return;
   const folder = dirname(db.name);
   const pattern = namePattern(basename(db.name), ANY_BACKUP);
-  removePartials(folder, pattern);
-  const copies = readdirSync(folder).filter((name) => pattern.test(name));
-  const reasons: string[] = [];
+  // A raw file-system error names the folder, which may name the principal: only its code.
+  let reasons: string[];
+  let copies: string[];
+  try {
+    // A leftover `.partial` that cannot be deleted may hold the text: it counts as not erased.
+    reasons = removePartials(folder, pattern);
+    copies = readdirSync(folder).filter((name) => pattern.test(name));
+  } catch (error) {
+    throw new BackupsNotErasedError(1, null, [errorCode(error)]);
+  }
+  const total = copies.length + reasons.length;
   for (const name of copies) {
     try {
       eraseInCopy(join(folder, name), copyErase);
@@ -117,7 +129,7 @@ export const eraseInBackups = (db: Database.Database, copyErase: CopyErase): voi
       reasons.push(errorCode(error));
     }
   }
-  if (reasons.length > 0) throw new BackupsNotErasedError(reasons.length, copies.length, reasons);
+  if (reasons.length > 0) throw new BackupsNotErasedError(reasons.length, total, reasons);
 };
 
 /** How `eraseInBackups` erases one copy. */
@@ -148,20 +160,32 @@ const openCopy = (file: string, readonly: boolean): Database.Database => {
 };
 
 const eraseInCopy = (file: string, { needs, erase }: CopyErase): void => {
-  const reading = openCopy(file, true);
+  // `null` when the read-only look failed: a copy left with a hot journal by a daemon stopped
+  // while erasing it can only be rolled back by a writer, so the writer decides.
+  let needed: boolean | null;
   try {
-    if (!needs(reading)) return;
-  } finally {
-    reading.close();
+    const reading = openCopy(file, true);
+    try {
+      needed = needs(reading);
+    } finally {
+      reading.close();
+    }
+  } catch {
+    needed = null;
   }
+  if (needed === false) return;
   const copy = openCopy(file, false);
+  let erased = false;
   try {
-    erase(copy);
-    copy.exec('VACUUM');
+    if (needed === true || needs(copy)) {
+      erase(copy);
+      copy.exec('VACUUM');
+      erased = true;
+    }
   } finally {
     copy.close();
   }
-  chmodSync(file, 0o600);
+  if (erased) chmodSync(file, 0o600);
 };
 
 // SQLite's or the file system's code (`SQLITE_NOTADB`, `EACCES`), else the error's name.
@@ -215,20 +239,24 @@ const LEFT_BESIDE = ['', '-journal'];
 
 // The `.partial` files, and their journals, a daemon killed while copying left, of these copies of
 // this database only. A failure to delete one does not stop the copy: it never counts as a backup.
-const removePartials = (folder: string, pattern: RegExp): void => {
+// Returns the error codes of those it could not delete.
+const removePartials = (folder: string, pattern: RegExp): string[] => {
   const leftover = (name: string) =>
     LEFT_BESIDE.some((suffix) => {
       const end = `${PARTIAL}${suffix}`;
       return name.endsWith(end) && pattern.test(name.slice(0, -end.length));
     });
+  const failures: string[] = [];
   for (const name of readdirSync(folder)) {
     if (!leftover(name)) continue;
     try {
       rmSync(join(folder, name), { force: true });
-    } catch {
+    } catch (error) {
       // Left for the next copy to delete.
+      failures.push(errorCode(error));
     }
   }
+  return failures;
 };
 
 // Only files named exactly as backups of this database are ever deleted, never `written`, the one

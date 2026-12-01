@@ -8,6 +8,7 @@ import { createRecentTurns, type RecentTurns } from '../../src/conversation/rece
 import { createForgetHistoryAnswerHandler } from '../../src/decisions/forget-history-decision.ts';
 import { createForgetMemoryAnswerHandler } from '../../src/decisions/forget-memory-decision.ts';
 import type { OpenDecision } from '../../src/decisions/types.ts';
+import { BackupsNotErasedError } from '../../src/store/backup.ts';
 import { storedConversation } from '../../src/store/conversation.ts';
 import { applyMigrations, openDatabase } from '../../src/store/database.ts';
 import {
@@ -656,7 +657,44 @@ describe('a "Sí" with a backup copy that cannot be erased (R-23 AC7)', () => {
   });
 
   afterEach(() => {
+    // Closed before its folder goes: Windows cannot delete an open file.
+    db.close();
     rmSync(scratch, { recursive: true, force: true });
+  });
+
+  const brokenCopy = () =>
+    writeFileSync(join(scratch, 'anomander.db.backup-daily-20261121T030000Z'), 'not a database');
+
+  it('forget_history erases the actions and the conversation, then fails and keeps the question open', async () => {
+    recordAction(db, {
+      kind: 'connect',
+      door: 'app',
+      task: 'qué tengo mañana',
+      outcome: 'answer',
+      steps: null,
+      calls: [],
+      endedAt: AT.toISOString(),
+    });
+    turns.add('borra tu historial', { text: '¿Borro el historial?' }, 'app');
+    const upToId = lastActionId(db);
+    if (upToId === null) throw new Error('no action');
+    const decisionId = openForgetHistoryDecision(db, {
+      upToId,
+      question: strings.confirmForgetHistory(1),
+      options: [buttons.yes, buttons.no],
+      now: AT.toISOString(),
+    });
+    brokenCopy();
+    const answer = createForgetHistoryAnswerHandler({ clearRecentTurns: turns.clear });
+
+    await expect(
+      answer({ db, decision: decisionOf(decisionId), option: buttons.yes, now }),
+    ).rejects.toThrow(BackupsNotErasedError);
+
+    expect(countActions(db)).toBe(0);
+    expect(conversation()).toEqual([]);
+    expect(turns.recent()).toEqual([]);
+    expect(asOpenDecision(loadDecision(db, decisionId))).not.toBeNull();
   });
 
   it('forget_memory erases the memory and the conversation, then fails and keeps the question open', async () => {
@@ -678,9 +716,7 @@ describe('a "Sí" with a backup copy that cannot be erased (R-23 AC7)', () => {
       options: [buttons.yes, buttons.no],
       now: AT.toISOString(),
     });
-    writeFileSync(join(scratch, 'anomander.db.backup-daily-20261121T030000Z'), 'not a database', {
-      mode: 0o600,
-    });
+    brokenCopy();
     const answer = createForgetMemoryAnswerHandler({ clearRecentTurns: turns.clear });
 
     for (const _attempt of [1, 2]) {
@@ -689,6 +725,7 @@ describe('a "Sí" with a backup copy that cannot be erased (R-23 AC7)', () => {
       ).rejects.toThrow(/1 of 1 backup copies/);
       expect(listMemories(db)).toEqual([]);
       expect(conversation()).toEqual([]);
+      expect(turns.recent()).toEqual([]);
       expect(asOpenDecision(loadDecision(db, decisionId))).not.toBeNull();
     }
   });

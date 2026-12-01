@@ -957,20 +957,26 @@ keeps running. The copies sit on the same disk as the database.
 `forgetConversation` erase the database, then call `eraseInBackups` (`src/store/backup.ts`) with the
 same erase for each copy: every `<db>.backup-v<n>-…` and `<db>.backup-daily-…` is first opened
 read-only and asked whether it holds anything to erase; one that does not is never written nor its
-mode changed. Otherwise it is opened with `foreign_keys`, `recursive_triggers` and `secure_delete`
-on, erased with the same statements on the tables it has (`hasTable`: a copy taken before migration
-0004 has no `memory_texts`, one before 0009 no `conversation`), vacuumed and set to mode 600. A
-memory is erased in a copy only when the copy holds that id as the same assertion (subject, source,
-`valid_at`, `created_at`), and also when it was already forgotten in the database, so a `Sí` pressed
-again after a failure reaches the copy. Leftover `.partial` copies and their `-journal` are deleted
-first. A copy that cannot be opened or erased is left untouched; the others are still erased, and
-then `BackupsNotErasedError` is thrown, with the count and error codes, never a path. The
+mode changed. When that read-only look fails, as on a copy left with a hot journal by a daemon
+stopped mid-erase, the writer below rolls the journal back and asks instead. Otherwise it is opened
+with `foreign_keys`, `recursive_triggers` and `secure_delete` on, erased with the same statements on
+the tables it has (`hasTable`: a copy taken before migration 0004 has no `memory_texts`, one before
+0009 no `conversation`), vacuumed and set to mode 600. A memory is erased in a copy only when the
+copy holds that id as the same assertion (subject, source, `valid_at`, `created_at`), and also when
+it was already forgotten in the database, so a `Sí` pressed again after a failure reaches the copy.
+Leftover `.partial` copies and their `-journal` are deleted first. A copy that cannot be opened or
+erased, or a `.partial` that cannot be deleted, is left untouched; the others are still erased, and
+then `BackupsNotErasedError` is thrown, with the count and error codes, never a path; a folder that
+cannot be listed throws it too, before any copy, never the raw error with its path. The
 `forget_memory` answer on `Sí` erases the memories and the stored conversation before it throws it,
 so the question stays open with nothing left in the database; the `forget_history` answer erases the
 actions first, then the conversation, which throws it. The chat replies S-22 and the window's erase
 fails. A copy that can never be erased keeps every erase failing until the principal deletes it
-(`<db>.backup-*`). It all runs synchronously, so no backup of the same process can be taken in
-between, and the daemon lock keeps a second daemon away.
+(`<db>.backup-*`). "Olvidar" in "Memoria" cannot be retried: `forgetMemoryAndItsTurns` throws after
+the memory and its turns are erased from the database, the memory is no longer listed, and its text
+stays in that copy until newer copies replace it or the principal deletes it. It all runs
+synchronously, so no backup of the same process can be taken in between, and the daemon lock keeps a
+second daemon away.
 
 **Ledger export.** `exportLedger` (B5, `src/store/export.ts`) writes the read views of RA-1
 (`gastos`, `lineas_de_compra`, `pendientes_de_confirmar`) as one CSV file each (RFC 4180, CRLF,
