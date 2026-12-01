@@ -79,8 +79,8 @@ jobs:
         with:
           toolchain: stable
 
-      # The release is the only Windows run while CI is paused (B44): the tests that run on Windows
-      # alone run here, before anything is built or uploaded. A failure leaves the draft empty.
+      # The tests run again on the tagged commit, on Windows, before anything is built or uploaded.
+      # A failure leaves the draft empty.
       - name: pnpm test
         run: pnpm test
 

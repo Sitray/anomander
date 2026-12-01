@@ -7,6 +7,7 @@ All notable changes to ANOMANDER are recorded here. The format follows [Keep a C
 ### Changed
 
 - A new logo and app icon: two interlaced links.
+- CI runs again on every pull request and every push to `main` (B44); it ran only by hand while GitHub Actions minutes were unavailable.
 
 ## [0.2.0] - 2026-11-28
 
