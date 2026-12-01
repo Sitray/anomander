@@ -1,19 +1,24 @@
-// S6: one ANOMANDER at a time. Opened again (from the Start menu, a shortcut or the installer's
-// last page) while it sits in the notification area, Windows started a second process and a
-// second tray icon, whose daemon found the data folder taken and stopped with "Ya hay otro
+// S6: one ANOMANDER at a time, on Windows. Opened again (from the Start menu, a shortcut or the
+// installer's last page) while it sits in the notification area, Windows started a second process
+// and a second tray icon, whose daemon found the data folder taken and stopped with "Ya hay otro
 // ANOMANDER abierto". Now the second launch ends at once and the running app shows its chat.
 // The daemon's own lock stays: it still refuses a second daemon on the same data, from Docker or
 // from a copy of the app the guard cannot see.
+//
+// Not on macOS: LaunchServices already keeps one instance and brings it to the front
+// (`RunEvent::Reopen`), and the plugin's macOS socket sits in `/tmp`, where another local user
+// could make the app exit. The module builds there only for its tests.
 
+#[cfg(windows)]
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Runtime};
 
 use crate::show_chat;
 
 /// The guard. It goes first in the builder: a second launch exits in its setup, before any other
-/// plugin, the menu bar icon or the daemon start. Its arguments and folder are not read. On macOS
-/// the system already brings the running app to the front (`RunEvent::Reopen`); the guard only
-/// covers a launch that skips it, such as `open -n`.
+/// plugin, the notification area icon or the daemon start. Its arguments and folder are not read.
+/// The plugin's mutex and window are the session's, so another user's ANOMANDER is not affected.
+#[cfg(windows)]
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     tauri_plugin_single_instance::init(|app, _args, _cwd| on_second_launch(app))
 }

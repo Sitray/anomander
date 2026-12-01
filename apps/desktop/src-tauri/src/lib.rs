@@ -21,6 +21,7 @@ pub mod screen;
 pub mod secure_store;
 pub mod setup;
 pub mod shell;
+#[cfg(any(windows, test))]
 pub mod single_instance;
 pub mod snapshot;
 pub mod tray;
@@ -740,9 +741,11 @@ pub fn run() {
     // speak the same language for the whole life of the app.
     let locale = locale::system();
     locale::choose(locale);
-    let app = tauri::Builder::default()
-        // S6: first, as the plugin requires: a second launch shows this one's chat and exits.
-        .plugin(single_instance::plugin())
+    let builder = tauri::Builder::default();
+    // S6: first, as the plugin requires: a second launch shows this one's chat and exits.
+    #[cfg(windows)]
+    let builder = builder.plugin(single_instance::plugin());
+    let app = builder
         .plugin(locale::plugin(locale))
         .plugin(platform::plugin())
         .plugin(tauri_plugin_notification::init())
