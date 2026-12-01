@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   closeSync,
   existsSync,
   fchmodSync,
@@ -8,7 +9,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 
 // How many backups taken before migrations stay beside the database; older ones are deleted.
 export const KEPT_BACKUPS = 3;
@@ -61,7 +62,93 @@ export const hasDailyBackupOn = (db: Database.Database, now: Date): boolean => {
 
 // `<file>.backup-<label>-<stamp>[-n]`, where `label` matches the regular expression `labels`.
 const namePattern = (file: string, labels: string): RegExp =>
-  new RegExp(`^${escapeRegExp(file)}\\.backup-${labels}-(\\d{8}T\\d{6}Z)(?:-(\\d+))?$`);
+  new RegExp(`^${escapeRegExp(file)}\\.backup-(?:${labels})-(\\d{8}T\\d{6}Z)(?:-(\\d+))?$`);
+
+// Every kind of copy: taken before migrations (`v<n>`) and daily.
+const ANY_BACKUP = 'v\\d+|daily';
+
+/**
+ * R-23 AC7 (audit of 2026-12-01): one or more backup copies kept what an erase took from the
+ * database. The database itself was erased; each copy that failed was left exactly as it was. The
+ * message names how many copies failed and their error codes, never a path, which may name the
+ * principal.
+ */
+export class BackupsNotErasedError extends Error {
+  // Plain fields: Node strips types for the scripts and refuses parameter properties.
+  readonly failed: number;
+  readonly copies: number;
+
+  constructor(failed: number, copies: number, reasons: readonly string[]) {
+    super(
+      `the erase was applied to the database but not to ${failed} of ${copies} backup copies ` +
+        `(${reasons.join(', ')}); they were left as they were`,
+    );
+    this.name = 'BackupsNotErasedError';
+    this.failed = failed;
+    this.copies = copies;
+  }
+}
+
+/**
+ * R-23 AC7 (audit of 2026-12-01): applies `erase`, the same erase the database just had, to every
+ * backup copy beside it, daily and taken before migrations, so what a forget erases survives in no
+ * copy while the copies stay recovery points. `erase` gets each copy open with the pragmas the
+ * database runs with (`secure_delete` among them) and must touch only the tables the copy has: a
+ * copy taken before a migration may lack some. A copy that changed is then vacuumed, so its freed
+ * pages are gone, and keeps mode 600. A leftover `.partial` (B54), never a backup but maybe holding
+ * the text, is deleted first. A copy that cannot be opened or erased is left untouched, never
+ * deleted or truncated; the others are still erased, and then `BackupsNotErasedError` is thrown.
+ * Synchronous from start to end, as every copy is written, so no backup of this process is taken
+ * meanwhile; the daemon lock keeps any other daemon away. An in-memory database has no copies.
+ */
+export const eraseInBackups = (
+  db: Database.Database,
+  erase: (copy: Database.Database) => void,
+): void => {
+  if (db.memory) return;
+  const folder = dirname(db.name);
+  const pattern = namePattern(basename(db.name), ANY_BACKUP);
+  removePartials(folder, pattern);
+  const copies = readdirSync(folder).filter((name) => pattern.test(name));
+  const reasons: string[] = [];
+  for (const name of copies) {
+    try {
+      eraseInCopy(join(folder, name), erase);
+    } catch (error) {
+      reasons.push(errorCode(error));
+    }
+  }
+  if (reasons.length > 0) throw new BackupsNotErasedError(reasons.length, copies.length, reasons);
+};
+
+/** Whether the database, maybe a copy taken by an older schema, has the table `name`. */
+export const hasTable = (db: Database.Database, name: string): boolean =>
+  db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+  undefined;
+
+const eraseInCopy = (file: string, erase: (copy: Database.Database) => void): void => {
+  const copy = new Database(file, { fileMustExist: true });
+  try {
+    // As `openDatabase` runs the database, keeping the copy's own journal mode.
+    copy.pragma('foreign_keys = ON');
+    copy.pragma('recursive_triggers = ON');
+    copy.pragma('secure_delete = ON');
+    const changes = () => copy.prepare<[], { n: number }>('SELECT total_changes() AS n').get()?.n;
+    const before = changes();
+    erase(copy);
+    if (changes() !== before) copy.exec('VACUUM');
+  } finally {
+    copy.close();
+  }
+  chmodSync(file, 0o600);
+};
+
+// SQLite's or the file system's code (`SQLITE_NOTADB`, `EACCES`), else the error's name.
+const errorCode = (error: unknown): string => {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string') return code;
+  return error instanceof Error ? error.name : 'unknown';
+};
 
 const writeBackup = (
   db: Database.Database,

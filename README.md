@@ -203,6 +203,8 @@ What stays local:
 - The data folder: the SQLite database (expenses, categories, policies, memories, the conversation for 90 days and the history of what ANOMANDER did) and the receipt photos, readable by their owner only.
 - Secrets: in the macOS Keychain or the Windows Credential Manager for the app, in `.env` and the login file at `ANOMANDER_AUTH_PATH` for Docker.
 - Screen captures and receipt images in the conversation are never stored: a receipt is kept as its `[foto de ticket]` line. "Erase conversation", a confirmed "forget" and the 90-day retention erase the conversation for real.
+- Backups: the daemon keeps copies of the database beside it (7 daily, 3 taken before an update of its format). "Erase conversation", a confirmed "forget" and "Olvidar" in Memoria erase the same text from every copy too; if a copy cannot be erased, the erase says it failed and that copy is left as it was. What the 90-day retention erases, a replaced memory's old text and an erased action stay in older copies until newer ones replace them.
+- Exports (`/exportar`) are files you asked for, under `exports/` in the data folder: nothing ANOMANDER erases touches them, so delete them yourself.
 
 See [PRD](PRD.md) §16 for the full rules.
 

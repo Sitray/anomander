@@ -320,7 +320,7 @@ expense's amount must still be written in the current message (R-2 AC6), so a re
 becomes an expense fact.
 
 `clear()` erases the stored conversation for real (`secure_delete`, then a truncating WAL
-checkpoint): the app's `clear_history` ("Borrar conversación"), run in the chat's turn so a turn
+checkpoint), and then in every backup copy (see "Erasing in the backups"): the app's `clear_history` ("Borrar conversación"), run in the chat's turn so a turn
 that runs is stored before the erase and never after it, the `forget_memory` answer on `Sí`
 (R-23 AC6) and the `forget_history` answer on `Sí` (DK-14 AC4) call it, so the forgotten fact and
 the S-29 question that showed it leave the context and the database. The press itself
@@ -943,9 +943,23 @@ startup and at `ANOMANDER_RETENTION_CRON`: it copies the database the same way a
 `<db>.backup-daily-<yyyymmddThhmmssZ>`, unless a copy stamped on the same UTC day, and not after
 now, is already there, and keeps the seven newest daily copies; the copies taken before migrations
 are pruned apart. It runs in a `finally`, so also when retention failed; after a successful
-retention the copy holds nothing retention erased. What "Borrar conversación" or a confirmed forget
-erases stays in the older daily copies until seven newer ones replace them: seven days when the
-daemon runs every day, longer when it does not (PRD §16). A copy that cannot be written is logged by
+retention the copy holds nothing retention erased. What a replaced memory, an erased action or
+retention erases stays in the older copies until newer ones replace them: seven days for daily
+copies when the daemon runs every day, longer when it does not (PRD §16).
+
+**Erasing in the backups** (PRD R-23 AC7). `forgetMemories`, `forgetMemoryAndItsTurns` and
+`forgetConversation` erase the database, then call `eraseInBackups` (`src/store/backup.ts`) with
+the same erase for each copy: every `<db>.backup-v<n>-…` and `<db>.backup-daily-…` is opened with
+`foreign_keys`, `recursive_triggers` and `secure_delete` on, erased with the same statements on the
+tables it has (`hasTable`: a copy taken before migration 0004 has no `memory_texts`, one before 0009
+no `conversation`), vacuumed when it changed, and set to mode 600. A memory is erased in a copy only
+when the copy holds that id as the same assertion (subject, source, `valid_at`, `created_at`), and
+also when it was already forgotten in the database, so a `Sí` pressed again after a failure reaches
+the copy. Leftover `.partial` copies and their `-journal` are deleted first. A copy that cannot be
+opened or erased is left untouched; the others are still erased, and then `BackupsNotErasedError`
+is thrown, with the count and error codes, never a path: the chat replies S-22 and the window's
+erase fails. It all runs synchronously, so no backup of the same process can be taken in between,
+and the daemon lock keeps a second daemon away. A copy that cannot be written is logged by
 its error code only, never its path, and is made at the next run; the daemon keeps running. The
 copies sit on the same disk as the database.
 
@@ -971,7 +985,7 @@ none, never its message or a path. An in-memory store (`ANOMANDER_DB_PATH=:memor
 folder: `exportLedger` throws `InMemoryStoreError`, writing nothing, so the export never lands in
 the folder the daemon was started from (B52). It runs in the chat's turn and gets the setup guide
 while setup is incomplete. In the app `/exportar` replies S-81 and writes nothing. Exports stay
-under `exports/` until deleted by hand.
+under `exports/` until deleted by hand: they are files the principal made, and no erase touches them.
 
 ## Configuration
 

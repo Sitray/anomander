@@ -1,5 +1,6 @@
 import type { ChatButton, ChatStoredMessage } from '@anomander/protocol';
 import type Database from 'better-sqlite3';
+import { eraseInBackups, hasTable } from './backup.ts';
 
 // DK-16 (docs/desktop-prd.md): the conversation with the principal, from either door, kept in the
 // local database (`conversation`, migration `0009`), so the app shows it again and the text
@@ -100,11 +101,21 @@ export const conversationErasures = (db: Database.Database): number => erasures.
 
 /**
  * S5, S6: erases every message. Then the WAL is checkpointed and truncated, as a forgotten
- * memory's is (R-23 AC7): with `secure_delete` on, the freed pages hold zeros. Returns how many
- * were erased.
+ * memory's is (R-23 AC7): with `secure_delete` on, the freed pages hold zeros. Then (R-23 AC7,
+ * audit of 2026-12-01) every backup copy beside the database that has a stored conversation gets
+ * the same erase; it throws `BackupsNotErasedError`, once the database is erased, when a copy
+ * could not be. Returns how many were erased from the database.
  */
 export const forgetConversation = (db: Database.Database): number => {
   erasedOnce(db);
+  const changes = eraseConversation(db);
+  eraseInBackups(db, (copy) => {
+    if (hasTable(copy, 'conversation')) eraseConversation(copy);
+  });
+  return changes;
+};
+
+const eraseConversation = (db: Database.Database): number => {
   const { changes } = db.prepare('DELETE FROM conversation').run();
   if (changes > 0) db.pragma('wal_checkpoint(TRUNCATE)');
   return changes;

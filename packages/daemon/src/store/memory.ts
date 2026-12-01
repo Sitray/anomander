@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../processor/ports.ts';
+import { eraseInBackups, hasTable } from './backup.ts';
 import { forgetTurnsHolding } from './conversation.ts';
 import { insertAssertion } from './expenses.ts';
 
@@ -336,9 +337,22 @@ export const memoryNotesFor = (db: Database.Database, words: string): MemoryNote
  * one current memory from the app's "Memoria" as `forgetMemories` does, and of the stored
  * conversation only the turns that say it, as a replaced memory's (R-23 AC3), except that a text
  * or quote of fewer than 3 words takes only a principal's message that is exactly it. Then the WAL
- * is checkpointed. Returns whether it was a current memory; one that is not is left alone.
+ * is checkpointed, and every backup copy beside the database gets the same erase, as
+ * `forgetMemories` gives it; a copy without a stored conversation gets only the memory's. Returns
+ * whether it was a current memory; one that is not is left alone. Throws
+ * `BackupsNotErasedError`, once the database is erased, when a copy could not be.
  */
 export const forgetMemoryAndItsTurns = (db: Database.Database, id: number): boolean => {
+  const forgotten = forgetMemoryAndItsTurnsIn(db, id);
+  eraseInBackups(db, (copy) => {
+    if (!hasTable(copy, 'memory_texts') || sameMemoriesIn(db, copy, [id]).length === 0) return;
+    if (hasTable(copy, 'conversation')) forgetMemoryAndItsTurnsIn(copy, id);
+    else forgetMemoriesIn(copy, [id]);
+  });
+  return forgotten;
+};
+
+const forgetMemoryAndItsTurnsIn = (db: Database.Database, id: number): boolean => {
   const forgotten = db.transaction(() => {
     if (!isCurrentMemory(db, id)) return false;
     eraseReplacedText(db, id, true);
@@ -350,15 +364,32 @@ export const forgetMemoryAndItsTurns = (db: Database.Database, id: number): bool
 };
 
 /**
- * R-23 AC6, AC7: forgets the given current memories. In one transaction each one's text and
- * quote are deleted from `memory_texts` (the triggers remove them from `memory_search`) and its
- * assertion becomes `expired`, the mark that something was remembered and forgotten. Then the
- * WAL is checkpointed and truncated so the erased text survives in no file; with
- * `secure_delete` and FTS5 `secure-delete` on, the freed pages hold zeros. Ids that are not
- * current memories are left alone. `onForgotten` runs in that transaction when one was forgotten
- * (B83: a "Sí" marks there that it erased). Returns the ids forgotten.
+ * R-23 AC6, AC7: forgets the given current memories. In one transaction each one's text and quote
+ * are deleted from `memory_texts` (the triggers remove them from `memory_search`) and its assertion
+ * becomes `expired`, the mark that something was remembered and forgotten. Then the WAL is
+ * checkpointed and truncated so the erased text survives in no file of the database; with
+ * `secure_delete` and FTS5 `secure-delete` on, the freed pages hold zeros. Ids that are not current
+ * memories are left alone. `onForgotten` runs in that transaction when one was forgotten (B83: a
+ * "Sí" marks there that it erased). Returns the ids forgotten.
+ *
+ * R-23 AC7 (audit of 2026-12-01): then every backup copy beside the database gets the same erase
+ * for each of `ids` it holds as the same memory, current there, whether or not it was still current
+ * here: a "Sí" pressed again after a copy failed (B55) reaches that copy. Throws
+ * `BackupsNotErasedError`, once the database is erased, when a copy could not be.
  */
 export const forgetMemories = (
+  db: Database.Database,
+  ids: readonly number[],
+  onForgotten?: () => void,
+): number[] => {
+  const forgotten = forgetMemoriesIn(db, ids, onForgotten);
+  eraseInBackups(db, (copy) => {
+    if (hasTable(copy, 'memory_texts')) forgetMemoriesIn(copy, sameMemoriesIn(db, copy, ids));
+  });
+  return forgotten;
+};
+
+const forgetMemoriesIn = (
   db: Database.Database,
   ids: readonly number[],
   onForgotten?: () => void,
@@ -375,4 +406,25 @@ export const forgetMemories = (
   })();
   if (forgotten.length > 0) db.pragma('wal_checkpoint(TRUNCATE)');
   return forgotten;
+};
+
+/**
+ * R-23 AC7: the `ids` that are, in the backup `copy`, the same memory assertion as in `db`: same
+ * subject, source, valid and creation times. The ledger keeps a forgotten memory's assertion, so
+ * this holds after the forget too. A copy of another database put in place of this one may give an
+ * id to another memory, which is never erased for this one.
+ */
+const sameMemoriesIn = (
+  db: Database.Database,
+  copy: Database.Database,
+  ids: readonly number[],
+): number[] => {
+  const IDENTITY = `SELECT subject_type, subject_id, predicate, source, valid_at, created_at
+    FROM assertions WHERE id = ? AND predicate = 'memory'`;
+  const ours = db.prepare<[number]>(IDENTITY);
+  const theirs = copy.prepare<[number]>(IDENTITY);
+  return ids.filter((id) => {
+    const here = ours.get(id);
+    return here !== undefined && JSON.stringify(theirs.get(id)) === JSON.stringify(here);
+  });
 };
