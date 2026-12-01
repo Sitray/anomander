@@ -742,7 +742,7 @@ pub fn run() {
     let locale = locale::system();
     locale::choose(locale);
     let builder = tauri::Builder::default();
-    // S6: first, as the plugin requires: a second launch shows this one's chat and exits.
+    // First, as the plugin requires: a second launch shows this one's chat and exits.
     #[cfg(windows)]
     let builder = builder.plugin(single_instance::plugin());
     let app = builder

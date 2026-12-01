@@ -1,4 +1,4 @@
-// S6: one ANOMANDER at a time, on Windows. Opened again (from the Start menu, a shortcut or the
+// One ANOMANDER at a time, on Windows. Opened again (from the Start menu, a shortcut or the
 // installer's last page) while it sits in the notification area, Windows started a second process
 // and a second tray icon, whose daemon found the data folder taken and stopped with "Ya hay otro
 // ANOMANDER abierto". Now the second launch ends at once and the running app shows its chat.
