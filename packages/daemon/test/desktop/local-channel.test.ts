@@ -1889,7 +1889,22 @@ describe('a task on the computer (DK-10)', () => {
   });
 });
 
+/**
+ * DK-13 routes a look or a task on the computer only on a Mac (DK-20: Windows offers only
+ * connections), so the tests of those routes run as on a Mac, whatever the machine that runs them.
+ */
+const asOnAMac = () => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { ...real, value: 'darwin' });
+  });
+  afterEach(() => {
+    if (real !== undefined) Object.defineProperty(process, 'platform', real);
+  });
+};
+
 describe('a request the chat routes by itself (DK-13)', () => {
+  asOnAMac();
   const route = (to: string, task: string) => JSON.stringify({ kind: 'route', to, task });
   const calendar = (): Connection => ({
     name: 'calendar',
@@ -3043,6 +3058,7 @@ describe('who the principal is and what ANOMANDER did (DK-14)', () => {
 });
 
 describe('DK-13 route guards', () => {
+  asOnAMac();
   const route = (to: string, task: string) => JSON.stringify({ kind: 'route', to, task });
   const SECRET = 'borra el informe confidencial de Lisboa';
   let made: { tool: string; args: unknown }[];

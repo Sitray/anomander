@@ -27,23 +27,26 @@ const COMMANDS: &[&str] = &[
     "open_link",
 ];
 
-/// Test binaries get no app manifest, so on Windows the Tauri app in `tests/capabilities.rs` could
-/// not load (comctl32 v6, STATUS_ENTRYPOINT_NOT_FOUND): the MSVC linker embeds this one in them.
-const TEST_MANIFEST: &str = "windows-test.manifest";
+/// The Windows manifest of every binary: Tauri and its dialogs need comctl32 v6, which only a
+/// manifest loads. tauri-build embeds its own in the app alone, so a test binary that links a
+/// dialog (the lib's unit tests, `tests/capabilities.rs`) could not start
+/// (STATUS_ENTRYPOINT_NOT_FOUND). The MSVC linker embeds this one, the same content, in all of
+/// them, and tauri-build's is turned off so the app keeps exactly one.
+const WINDOWS_MANIFEST: &str = "windows.manifest";
 
 fn main() {
     let target = |name: &str| std::env::var(name).unwrap_or_default();
+    let mut windows = tauri_build::WindowsAttributes::new();
     if target("CARGO_CFG_TARGET_OS") == "windows" && target("CARGO_CFG_TARGET_ENV") == "msvc" {
-        let manifest = std::path::Path::new(&target("CARGO_MANIFEST_DIR")).join(TEST_MANIFEST);
-        println!("cargo:rerun-if-changed={TEST_MANIFEST}");
-        println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
-        println!(
-            "cargo:rustc-link-arg-tests=/MANIFESTINPUT:{}",
-            manifest.display()
-        );
+        let manifest = std::path::Path::new(&target("CARGO_MANIFEST_DIR")).join(WINDOWS_MANIFEST);
+        println!("cargo:rerun-if-changed={WINDOWS_MANIFEST}");
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+        windows = tauri_build::WindowsAttributes::new_without_app_manifest();
     }
     tauri_build::try_build(
         tauri_build::Attributes::new()
+            .windows_attributes(windows)
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )
     .expect("failed to run tauri-build");

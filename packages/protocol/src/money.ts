@@ -25,13 +25,60 @@ const KNOWN = new Set(Intl.supportedValuesOf('currency'));
 export const isCurrency = (code: string): boolean => /^[A-Z]{3}$/.test(code) && KNOWN.has(code);
 
 /**
+ * The currencies some `Intl` writes without two decimals: none, as `JPY`, or three, as `BHD`.
+ * One fixed list, because the ICU versions disagree (ICU 78, in the Node the app bundles, writes
+ * `PKR` without decimals; ICU 79 writes it with two), and the daemon, the window and the shell
+ * (`WITHOUT_CENTS` in `apps/desktop/src-tauri/src/setup.rs`) must refuse the same ones.
+ * `apps/desktop/test/setup-currencies.test.ts` checks it holds every one the runtime's `Intl` writes
+ * so, and that the shell's list is this one.
+ */
+export const WITHOUT_CENTS: ReadonlySet<string> = new Set([
+  'AFN',
+  'ALL',
+  'BHD',
+  'BIF',
+  'CLP',
+  'COP',
+  'DJF',
+  'GNF',
+  'HUF',
+  'IDR',
+  'IQD',
+  'IRR',
+  'ISK',
+  'JOD',
+  'JPY',
+  'KMF',
+  'KPW',
+  'KRW',
+  'KWD',
+  'LAK',
+  'LBP',
+  'LYD',
+  'MGA',
+  'MMK',
+  'OMR',
+  'PKR',
+  'PYG',
+  'RWF',
+  'SLL',
+  'SOS',
+  'SYP',
+  'TND',
+  'UGX',
+  'VND',
+  'VUV',
+  'XAF',
+  'XOF',
+  'XPF',
+  'YER',
+]);
+
+/**
  * `true` for a currency written with two decimals, as `EUR` and `USD` are: amounts are kept in
  * hundredths, so one with none (`JPY`) or three (`BHD`) cannot be the principal's.
  */
-export const hasCents = (code: string): boolean =>
-  isCurrency(code) &&
-  new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions()
-    .maximumFractionDigits === 2;
+export const hasCents = (code: string): boolean => isCurrency(code) && !WITHOUT_CENTS.has(code);
 
 let principal = DEFAULT_CURRENCY;
 

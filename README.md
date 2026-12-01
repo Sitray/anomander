@@ -83,7 +83,7 @@ The Mac app:
 | No mode buttons | You just write. From your words the daemon decides whether to look at the screen, act on the computer or use your connections, and says which | DK-13 |
 | A look at the screen | Captures the screen and answers about it. The capture is never stored | DK-9 |
 | Tasks on the computer | One step at a time, at most 12. A routine step runs; a step of care (Enter, Space, Spotlight, the app switcher, a click on a send, pay or delete control, every fifth step) waits for "Allow" ("Permitir") | DK-10 |
-| Connections | MCP servers from `mcp.json` or the Connections screen: one "Connect" for Notion, Linear and Atlassian, or any server by hand under "Advanced", with OAuth for servers reached by URL. A tool marked read-only runs; any other call waits for "Allow", shown in a plain line above its exact arguments, or "Always allow" for that tool of that server, listed in Connections with "Remove" | DK-11, DK-24 |
+| Connections | MCP servers from `mcp.json` or the Connections screen: one "Connect" for Notion, Linear and Atlassian, or any server by hand under "Advanced", with OAuth for servers reached by URL. A tool marked read-only runs; any other call waits for "Allow", shown in a plain line above its exact arguments, or "Always allow" for that tool of that server, listed in Connections with "Remove". "Always allow" holds only until the task has read what a tool answered: after that, that tool asks again | DK-11, DK-24 |
 | Web search | Checked on the first setup, or the "Web search" card in Connections, adds `pi-web-access` (pinned, with its dependencies, in `pnpm-lock.yaml`). "Find me where to buy…" then searches the web instead of using the computer; with no key, searches go to Exa. Reading a page asks first | DK-11 AC11, AC13, DK-13 AC5 |
 | Memories and history | Looks and computer tasks know what you told it about yourself. A local history of what it did answers "what did you do yesterday?" and is erased on request | DK-14 |
 | Memory | A screen with what it remembers about you, each marked "You told me" or "I deduced it", and what it did, each with "Forget" | DK-18 |
@@ -195,7 +195,7 @@ Your data stays on the machine that runs ANOMANDER, except for what goes to thes
 | The model provider you chose | What you write, the last turns of the conversation (at most 10, from the last 30 minutes), your memories, the recent history of what ANOMANDER did, the tools of your connections, receipt photos, and the screen capture of a look at the screen or of a task on the computer |
 | Telegram, if you set up a bot | Your messages and receipt photos to the bot, and its replies and reminders |
 | Exa (exa.ai), if web search is on | What ANOMANDER searches for, with no account. Another search engine or a proxy asks first; pages are read from your machine, after "Allow" |
-| The servers you connect (Notion, Linear, Atlassian or your own) | The calls ANOMANDER makes to their tools. A tool marked read-only, or one you allowed with "Always allow", runs without asking; any other call waits for "Allow" |
+| The servers you connect (Notion, Linear, Atlassian or your own) | The calls ANOMANDER makes to their tools. A tool marked read-only, or one you allowed with "Always allow", runs without asking; any other call waits for "Allow". A tool you allowed always asks again, with its exact arguments, once the task has read what any tool answered, so what a server answers cannot drive it |
 | Apps holding your read API token | The views `gastos`, `lineas_de_compra` and `pendientes_de_confirmar`. Off unless `ANOMANDER_API_TOKEN` is set; an address off the machine also needs `ANOMANDER_API_ALLOW_PLAIN_HTTP=1` |
 
 What stays local:
@@ -280,7 +280,7 @@ For the maintainer. The Mac app is built on a Mac with Apple silicon, the Window
 3. **Mac.** `scripts/release.sh vX.Y.Z`, with `gh` logged in. It checks that the tag is on origin and matches the version and that the CHANGELOG has its section, builds from a clean worktree of the tag, signs the app ad hoc, and uploads `ANOMANDER-X.Y.Z-macos-arm64.zip` and its SHA-256 to the draft. `--dry-run` does everything but the upload; `--check` only checks the tag.
 4. **Publish.** When the draft has the four files, publish it: "Edit" → "Publish release" on GitHub, or `gh release edit vX.Y.Z --draft=false`.
 
-If the workflow cannot run (Actions minutes, see [`ci.yml`](.github/workflows/ci.yml)), build the installer on a Windows PC from the tag with the workflow's steps (`pnpm install --frozen-lockfile`, `pnpm test`, `cargo test` in `apps/desktop/src-tauri`, `node scripts/stage-daemon.mjs win32-x64`, `pnpm --dir apps/desktop tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json`) and add it with `gh release upload vX.Y.Z <installer> <installer>.sha256`.
+If the workflow cannot run, build the installer on a Windows PC from the tag with the workflow's steps (`pnpm install --frozen-lockfile`, `pnpm test`, `cargo test` in `apps/desktop/src-tauri`, `node scripts/stage-daemon.mjs win32-x64`, `pnpm --dir apps/desktop tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json`) and add it with `gh release upload vX.Y.Z <installer> <installer>.sha256`.
 
 ## Run the Mac app
 

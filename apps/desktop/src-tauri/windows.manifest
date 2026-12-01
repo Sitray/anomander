@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Test binaries only (`build.rs`): Tauri needs Common Controls v6, which only a manifest loads.
-     The app itself gets tauri-build's manifest. -->
+<!-- Every binary of the shell, the app and its tests (`build.rs`): Tauri and its dialogs need
+     Common Controls v6, which only a manifest loads. The same content as tauri-build's own
+     manifest (`windows-app-manifest.xml`), which `build.rs` turns off so there is only this one. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>
     <dependentAssembly>

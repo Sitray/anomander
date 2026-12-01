@@ -59,7 +59,8 @@ describe('a copy being written (B54)', () => {
 
     expect(seen).toEqual([{ names: [`${DAILY}.partial`], counted: false }]);
     expect(backups()).toEqual([DAILY]);
-    expect(statSync(join(scratch, DAILY)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32')
+      expect(statSync(join(scratch, DAILY)).mode & 0o777).toBe(0o600);
     const copy = new Database(join(scratch, DAILY), { readonly: true });
     expect(copy.prepare('PRAGMA integrity_check').pluck().get()).toBe('ok');
     copy.close();

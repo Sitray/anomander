@@ -458,6 +458,9 @@ const es = {
     /** DK-24 AC3 (S-183 to S-187): the tools allowed with "Permitir siempre", under their server. */
     alwaysAllowed: 'Siempre permitidas:',
     alwaysAllowedIn: (server: string) => `Herramientas siempre permitidas de ${server}`,
+    /** DK-24 AC3 (S-195): what "Permitir siempre" covers, under those tools. */
+    alwaysAllowedCovers:
+      'Se usan sin preguntarte hasta que la tarea lee lo que respondió una herramienta; desde ahí, te preguntan.',
     revokeGrant: 'Quitar',
     revokeGrantFor: (tool: string, server: string) =>
       `Quitar «Permitir siempre» de ${tool} en ${server}`,
@@ -1132,6 +1135,8 @@ const en: Strings = {
     removeRejected: 'Not removed. This is what the app says:',
     alwaysAllowed: 'Always allowed:',
     alwaysAllowedIn: (server: string) => `Tools always allowed for ${server}`,
+    alwaysAllowedCovers:
+      'They run without asking you until the task reads what a tool answered; from then on, they ask you.',
     revokeGrant: 'Remove',
     revokeGrantFor: (tool: string, server: string) =>
       `Remove “Always allow” for ${tool} on ${server}`,
