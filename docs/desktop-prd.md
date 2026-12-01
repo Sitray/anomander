@@ -240,7 +240,7 @@ and keep its secrets in the operating system instead of a text file.
     is given the tools and asks for calls, one at a time; it never makes one (R-14 AC3). Code
     decides each call.
   - AC3: a tool marked read-only runs without asking, as does one the principal allowed with
-    "Permitir siempre" (DK-24); any other call waits for "Permitir", shown by code with the tool,
+    "Permitir siempre" (DK-24) while no tool's result is in the task; any other call waits for "Permitir", shown by code with the tool,
     the server, a plain line and the exact arguments. "Detener" ends the task. A call is
     made at most once. What cannot be seen in the arguments (a direction mark, a variation
     selector, a blank that is not a space) is shown as its code, in names and in values. A call
@@ -774,9 +774,13 @@ and keep its secrets in the operating system instead of a text file.
     every value of `env` to the Keychain, so a value changed from "Conexiones" keeps the grants;
     adding, removing or renaming a variable drops them, and so does a value written by hand. Code
     checks it before skipping the question; it never applies to another tool, another server, or
-    a server whose identity changed. A grant skips only the question a read-only tool skips:
-    once another server answered in the task the call still asks (DK-11 AC4), and so does a call
-    carrying an argument its server says asks.
+    a server whose identity changed. A grant skips the question only while no tool's result is in
+    the task, its own server's included, so what one server returns cannot drive its own granted
+    tools with any arguments: after any result the call
+    asks again with its exact arguments, without "Permitir siempre", and says why (S-189); a
+    read-only tool keeps DK-11 AC4. A call carrying an argument its server says asks still asks.
+    The question that offers "Permitir siempre" says what it covers (S-188), and so does
+    "Conexiones" under the tools allowed always (S-195).
   - AC3: "Conexiones" lists, under each server, the tools it allows always, "Siempre permitidas:"
     (S-183), each with "Quitar" (S-184), which revokes it at once (`revoked_at`); the window asks on
     the local channel with `connection_grants` and `revoke_connection_grant`, on a connection of its

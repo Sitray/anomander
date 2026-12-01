@@ -16,10 +16,13 @@ import type { Connection, ToolInfo } from './connection.ts';
 // DK-11: a task that uses the tools of the servers the principal connected. The processor is
 // given the tools and asks for calls; it never makes one (R-14 AC3). Every call it asks for
 // stops here, and the code decides:
-// - a tool the principal marked read-only, or allowed with "Permitir siempre" for that server as
-//   it is now (DK-24), runs by itself, while nothing another server answered is in the task: what
-//   was read from one server never leaves towards another unasked; unless the call carries an
-//   argument its server says asks (`asksWith`, T17);
+// - a tool the principal marked read-only runs by itself while nothing another server answered is
+//   in the task: what was read from one server never leaves towards another unasked;
+// - a tool allowed with "Permitir siempre" for that server as it is now (DK-24) runs by itself
+//   only while no tool's result is in the task, its own server's included (DK-24 AC2): what a server
+//   answers is content, and could otherwise drive that tool with arguments nobody asked for;
+// - neither runs by itself when the call carries an argument its server says asks (`asksWith`,
+//   T17);
 // - anything else waits for "Permitir", shown by code with a plain line and its exact arguments.
 //   "Permitir siempre" is offered with it when the server can be told apart and no argument of
 //   its asks: only the principal's press on it grants, never the processor.
@@ -340,18 +343,30 @@ export const createConnectionTasks = <M>(deps: ConnectionTasksDeps<M>): Connecti
       ? undefined
       : { server: connection.name, tool: tool.name, identity: connection.identity };
 
+  /** DK-24: whether the principal allowed the call's tool always, for its server as it is now. */
+  const isGranted = (target: Target): boolean => {
+    const grantable = grantableOf(target);
+    return grantable !== undefined && alwaysAllowed(grantable);
+  };
+
   /** Whether the call may run without asking (see the head of this file). */
   const runsByItself = (run: Run, target: Target, call: ToolCall): boolean => {
     const { connection, tool } = target;
-    const granted = grantableOf(target);
-    return (
-      (connection.readOnly.has(tool.name) || (granted !== undefined && alwaysAllowed(granted))) &&
-      !(connection.asksWith?.[tool.name] ?? []).some((name) =>
-        Object.hasOwn(call.arguments, name),
-      ) &&
-      [...run.answered].every((server) => server === connection.name)
-    );
+    if (
+      (connection.asksWith?.[tool.name] ?? []).some((name) => Object.hasOwn(call.arguments, name))
+    ) {
+      return false;
+    }
+    if (connection.readOnly.has(tool.name)) {
+      return [...run.answered].every((server) => server === connection.name);
+    }
+    // DK-24 AC2: a grant holds only until a tool's answer is in the task.
+    return run.answered.size === 0 && isGranted(target);
   };
+
+  /** DK-24 AC2: the call is of a tool allowed always, and asks because a tool's answer is in the task. */
+  const askedAgain = (run: Run, { connection, tool }: Target): boolean =>
+    !connection.readOnly.has(tool.name) && run.answered.size > 0 && isGranted({ connection, tool });
 
   /**
    * DK-24: the tool "Permitir siempre" would allow for a call that asks; none for a tool that is
@@ -423,15 +438,16 @@ export const createConnectionTasks = <M>(deps: ConnectionTasksDeps<M>): Connecti
       const id = newId();
       pending.set(id, step);
       const grantable = offered(target);
+      const text = strings.connectionCall(
+        target.tool.name,
+        target.connection.name,
+        summaryOf(call.arguments),
+        shown,
+      );
       return {
         kind: 'ask',
         id,
-        text: strings.connectionCall(
-          target.tool.name,
-          target.connection.name,
-          summaryOf(call.arguments),
-          shown,
-        ),
+        text: askedAgain(run, target) ? `${text}\n\n${strings.connectionAskedAgain()}` : text,
         ...(grantable === undefined ? {} : { grantable }),
       };
     }

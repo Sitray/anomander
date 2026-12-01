@@ -672,7 +672,11 @@ door answers "Esa petición ya no está pendiente." and runs nothing.
 that tool of that server (`src/store/permissions.ts`), once the call is found waiting: its name
 and `serverIdentity`, a digest of its command, arguments and `env` as written in `mcp.json` (a
 Keychain value only as `@keychain`), or of its URL (`src/connections/config.ts`). `task.ts` checks it before
-skipping the question, as for a read-only tool, so DK-11 AC4 and T17's argument rules still ask.
+skipping the question, so DK-11 AC4 and T17's argument rules still ask. A grant holds only while
+no tool's result is in the task, its own server's included: after any result, a granted call that
+is not read-only asks again with its exact arguments, and the question says why (S-189), so what a
+server answers cannot drive the tools allowed always. The question that offers "Permitir siempre"
+says what it covers (S-188).
 At its start the daemon revokes the grants of a server removed, renamed or changed in `mcp.json`.
 
 A task does not hold the chat's turn while it waits for a server or the processor

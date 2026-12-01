@@ -338,6 +338,12 @@ const es = {
   connectionAllow: () => 'Permitir',
   /** DK-24 AC1 (S-180): the same tool of the same server runs without asking from now on. */
   connectionAllowAlways: () => 'Permitir siempre',
+  /** DK-24 AC2 (S-188): under a call that offers "Permitir siempre", what the grant covers. */
+  connectionAllowAlwaysCovers: (tool: string, server: string) =>
+    `«Permitir siempre» deja usar «${tool}» de «${server}» sin preguntarte mientras la tarea no haya leído nada de una herramienta; después te pregunto otra vez.`,
+  /** DK-24 AC2 (S-189): under a granted call that asks because the task read a tool's result. */
+  connectionAskedAgain: () =>
+    'Tienes «Permitir siempre» para esta herramienta, pero te pregunto porque esta tarea ya ha leído lo que respondió una herramienta, y eso pudo pedir esta llamada.',
   connectionRefuse: () => 'Detener',
   connectionStopped: () => 'Detenido. No he hecho nada más.',
   connectionGone: () => 'Esa petición ya no está pendiente.',
@@ -635,6 +641,10 @@ const en: typeof es = {
       : `I want to use “${tool}” from “${server}” with: ${summary}\n${args}`,
   connectionAllow: () => 'Allow',
   connectionAllowAlways: () => 'Always allow',
+  connectionAllowAlwaysCovers: (tool, server) =>
+    `“Always allow” lets “${tool}” from “${server}” run without asking you while the task hasn't read anything from a tool; after that I ask you again.`,
+  connectionAskedAgain: () =>
+    "You have “Always allow” on for this tool, but I'm asking because this task has already read what a tool answered, and that could have asked for this call.",
   connectionRefuse: () => 'Stop',
   connectionStopped: () => "Stopped. I haven't done anything else.",
   connectionGone: () => 'That request is no longer pending.',
