@@ -143,6 +143,15 @@ pub fn labels(view: &View, locale: Locale) -> Labels {
     let set_up = say("Configurar ANOMANDER…", "Set up ANOMANDER…");
     let status = &view.status;
     let (status, toggle) = match (status.state, status.reason) {
+        // S1 (0.2 audit): it runs, but nothing that needs the model does: never "en marcha". No
+        // task can run, and the chat only waits for the setup guide. It runs, so it is stopped.
+        (DaemonState::Running, Some(StopReason::ModelUnavailable)) => (
+            say(
+                "ANOMANDER necesita otro modelo: el guardado ya no está disponible",
+                "ANOMANDER needs another model: the saved one is no longer available",
+            ),
+            stop,
+        ),
         // A task is the more telling of the two: the chat may be waiting for it as well.
         (DaemonState::Running, _) if view.task => (
             say(
@@ -198,7 +207,11 @@ pub fn labels(view: &View, locale: Locale) -> Labels {
             ),
             start,
         ),
-        (DaemonState::Stopped, Some(StopReason::StoppedByPrincipal)) => (
+        // `ModelUnavailable` comes only with `Running`.
+        (
+            DaemonState::Stopped,
+            Some(StopReason::StoppedByPrincipal | StopReason::ModelUnavailable),
+        ) => (
             say("ANOMANDER está detenido", "ANOMANDER is stopped"),
             start,
         ),
@@ -589,6 +602,33 @@ mod tests {
         assert_eq!(
             says(DaemonState::Failing),
             "ANOMANDER se ha caído; reiniciando…"
+        );
+    }
+
+    #[test]
+    fn a_daemon_whose_saved_model_is_gone_is_never_said_to_be_running() {
+        let gone = |view: &View| labels(view);
+        let texts = gone(&status(
+            DaemonState::Running,
+            Some(StopReason::ModelUnavailable),
+        ));
+        assert_eq!(
+            texts.status,
+            "ANOMANDER necesita otro modelo: el guardado ya no está disponible"
+        );
+        // It runs: the toggle still stops it.
+        assert_eq!(texts.toggle, "Detener ANOMANDER");
+        // Not even while the chat waits for its answer, which is the setup guide.
+        let mut thinking = status(DaemonState::Running, Some(StopReason::ModelUnavailable));
+        thinking.thinking = true;
+        assert_eq!(labels(&thinking).status, texts.status);
+        assert_eq!(
+            super::labels(
+                &status(DaemonState::Running, Some(StopReason::ModelUnavailable)),
+                Locale::En
+            )
+            .status,
+            "ANOMANDER needs another model: the saved one is no longer available"
         );
     }
 

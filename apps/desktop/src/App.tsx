@@ -57,7 +57,7 @@ export function App() {
       ),
     [],
   );
-  const modelGone = unavailableModels.length > 0;
+  const modelGone = unavailableModels.length > 0 || snapshot?.daemon.reason === 'model_unavailable';
   useEffect(() => {
     if (modelGone) setOpen('setup');
   }, [modelGone]);

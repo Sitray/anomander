@@ -9,10 +9,11 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::output::{listening_port, redact, scrub};
+use super::output::{listening_port, models_unavailable, redact, scrub};
 use super::policy::{after_exit, AfterExit, ExitHistory};
 use super::process::WithoutConsole;
 use crate::snapshot::{DaemonState, DaemonStatus, LocalChannel, StopReason};
@@ -150,6 +151,8 @@ struct Running {
     stdout_done: Flag,
     /// The last non-empty stderr line, already redacted.
     last_error: Mutex<Option<String>>,
+    /// S1 (0.2 audit): this daemon said a saved model is not in pi-ai's catalogue.
+    model_unavailable: AtomicBool,
     /// Windows: the child and what it starts, ended together. `None` if the job could not be
     /// made: then a kill reaches the child alone.
     #[cfg(windows)]
@@ -476,6 +479,7 @@ impl Inner {
             stderr_done: Flag::default(),
             stdout_done: Flag::default(),
             last_error: Mutex::new(None),
+            model_unavailable: AtomicBool::new(false),
             #[cfg(windows)]
             job,
         });
@@ -532,6 +536,8 @@ impl Inner {
                         );
                         if listening_port(line) == Some(running.port) {
                             inner.listening(&running);
+                        } else if models_unavailable(line) {
+                            inner.model_unavailable(&running);
                         }
                     });
                     running.stdout_done.raise();
@@ -582,13 +588,30 @@ impl Inner {
         }
         state.status = DaemonStatus {
             state: DaemonState::Running,
-            reason: None,
+            reason: running.running_reason(),
             last_error: None,
         };
         state.channel = Some(LocalChannel {
             url: format!("ws://127.0.0.1:{}", running.port),
             token: running.token.clone(),
         });
+        let update = state.publish();
+        drop(state);
+        (self.notify)(update);
+    }
+
+    /// S1 (0.2 audit): the daemon said a saved model is gone. Once it listens, it runs with
+    /// `ModelUnavailable`; if it already does, the status says so now.
+    fn model_unavailable(&self, running: &Arc<Running>) {
+        running.model_unavailable.store(true, Ordering::SeqCst);
+        let mut state = lock(&self.state);
+        if !state.is_current(running) || state.status.state != DaemonState::Running {
+            return;
+        }
+        if state.status.reason == Some(StopReason::ModelUnavailable) {
+            return;
+        }
+        state.status.reason = Some(StopReason::ModelUnavailable);
         let update = state.publish();
         drop(state);
         (self.notify)(update);
@@ -663,6 +686,13 @@ impl Inner {
 }
 
 impl Running {
+    /// What a running daemon's status says besides `Running`: S1, whether its model is gone.
+    fn running_reason(&self) -> Option<StopReason> {
+        self.model_unavailable
+            .load(Ordering::SeqCst)
+            .then_some(StopReason::ModelUnavailable)
+    }
+
     /// Windows: what the daemon started and left running (an MCP server it did not close) ends
     /// with it, as the SIGTERM to its group does elsewhere. Nothing elsewhere.
     fn end_leftovers(&self) {
@@ -772,4 +802,91 @@ fn for_each_line(reader: impl Read, mut each: impl FnMut(&str)) {
 
 fn as_strs(secrets: &[String]) -> Vec<&str> {
     secrets.iter().map(String::as_str).collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// S1 (0.2 audit): the line `packages/daemon/src/app.ts` logs while a saved model is not in
+    /// pi-ai's catalogue, and the one `main.ts` logs once the local channel listens.
+    const MODELS_GONE: &str = r#"echo "anomander models unavailable: openai/o3-mini""#;
+    const LISTEN: &str =
+        r#"echo "anomander local channel listening on 127.0.0.1:$ANOMANDER_LOCAL_PORT""#;
+    const PORT: u16 = 45_679;
+
+    /// A supervisor whose daemon is `/bin/sh` running `body`, as `tests/supervisor.rs` runs it.
+    fn supervising(body: &str) -> (tempfile::TempDir, Supervisor) {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no temp dir: {e}"));
+        let script = dir.path().join("daemon.sh");
+        std::fs::write(&script, body).unwrap_or_else(|e| panic!("no fake daemon: {e}"));
+        let cwd = dir.path().to_path_buf();
+        let prepare = move || {
+            Prepared::Ready(LaunchSpec {
+                program: PathBuf::from("/bin/sh"),
+                args: vec![script.clone().into_os_string()],
+                env: vec![
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("ANOMANDER_LOCAL_PORT".into(), PORT.to_string()),
+                ],
+                cwd: cwd.clone(),
+                port: PORT,
+                token: "token".into(),
+                secrets: Vec::new(),
+                handover: None,
+                on_credentials: None,
+            })
+        };
+        let options = Options {
+            restart_delay: Duration::from_millis(20),
+            stop_timeout: Duration::from_millis(300),
+        };
+        let supervisor = Supervisor::new(Box::new(prepare), Box::new(|_| {}), options);
+        (dir, supervisor)
+    }
+
+    fn wait_for(supervisor: &Supervisor, done: impl Fn(&Update) -> bool) -> Update {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let update = supervisor.current();
+            if done(&update) {
+                return update;
+            }
+            assert!(Instant::now() < deadline, "timed out: {update:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_daemon_whose_saved_model_is_gone_runs_but_says_so() {
+        // Before the listening line, as `app.ts` logs it, and after it, should the order change.
+        for body in [
+            format!("{MODELS_GONE}\n{LISTEN}\nread -r _"),
+            format!("{LISTEN}\nsleep 0.2\n{MODELS_GONE}\nread -r _"),
+        ] {
+            let (_dir, supervisor) = supervising(&body);
+            supervisor.start();
+            let update = wait_for(&supervisor, |update| {
+                update.status.reason == Some(StopReason::ModelUnavailable)
+            });
+            assert_eq!(update.status.state, DaemonState::Running);
+            assert!(update.channel.is_some(), "running without a channel");
+            supervisor.stop();
+            let stopped = wait_for(&supervisor, |update| {
+                update.status.state == DaemonState::Stopped
+            });
+            assert_eq!(stopped.status.reason, Some(StopReason::StoppedByPrincipal));
+        }
+    }
+
+    #[test]
+    fn a_daemon_with_its_models_runs_with_no_reason() {
+        let (_dir, supervisor) = supervising(&format!("{LISTEN}\nread -r _"));
+        supervisor.start();
+        let update = wait_for(&supervisor, |update| {
+            update.status.state == DaemonState::Running
+        });
+        assert_eq!(update.status.reason, None);
+        supervisor.stop();
+    }
 }

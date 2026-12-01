@@ -93,6 +93,13 @@ describe('wording and action', () => {
     expect(props.onToggleSetup).toHaveBeenCalledOnce();
     cleanup();
 
+    // The shell's own word, before the chat's connection names the model.
+    renderStatus({ state: 'running', reason: 'model_unavailable', lastError: null });
+    expect(screen.getByRole('status').textContent).toBe(status.modelUnavailable);
+    expect(screen.getByText(status.modelUnavailableDetail([]))).toBeTruthy();
+    expect(screen.getByRole('button', { name: status.configure })).toBeTruthy();
+    cleanup();
+
     // Every model known: running as ever.
     renderStatus(RUNNING, { unavailableModels: [] });
     expect(screen.getByRole('status').textContent).toBe(status.running);

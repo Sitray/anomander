@@ -69,7 +69,7 @@ const es = {
     /** S1 (0.2 audit): it runs, but a model the setup names is not in pi-ai's catalogue. */
     modelUnavailable: 'Falta un modelo',
     modelUnavailableDetail: (models: readonly string[]) =>
-      `El modelo guardado (${models.join(', ')}) ya no está disponible. Elige otro en Configuración. Mientras, solo sigue funcionando lo que no usa la IA, como los recordatorios.`,
+      `El modelo guardado${models.length === 0 ? '' : ` (${models.join(', ')})`} ya no está disponible. Elige otro en Configuración. Mientras, solo sigue funcionando lo que no usa la IA, como los recordatorios.`,
 
     /** DK-1 AC2: the shell is already starting it again. */
     failingDetail: 'ANOMANDER se ha cerrado solo. Arrancando otra vez…',
@@ -82,6 +82,8 @@ const es = {
       gave_up:
         'Ha fallado 3 veces en 5 minutos y ya no se reintenta solo. Mira el error y arráncalo cuando quieras.',
       stopped_by_principal: 'Lo has parado tú.',
+      /** Only while running: `describeStatus` says it with the models it knows. */
+      model_unavailable: 'El modelo guardado ya no está disponible.',
     },
     /** Stopped before it ever ran, with no reason from the shell: only the error says why. */
     failedToStart: 'No ha podido arrancar.',
@@ -795,7 +797,7 @@ const en: Strings = {
     notConfigured: 'Not set up yet',
     modelUnavailable: 'A model is missing',
     modelUnavailableDetail: (models: readonly string[]) =>
-      `The saved model (${models.join(', ')}) is no longer available. Choose another one in Settings. Meanwhile, only what needs no AI keeps working, such as reminders.`,
+      `The saved model${models.length === 0 ? '' : ` (${models.join(', ')})`} is no longer available. Choose another one in Settings. Meanwhile, only what needs no AI keeps working, such as reminders.`,
 
     failingDetail: 'ANOMANDER closed on its own. Starting it again…',
     reasons: {
@@ -807,6 +809,7 @@ const en: Strings = {
       gave_up:
         'It failed 3 times in 5 minutes and no longer retries on its own. Check the error and start it when you like.',
       stopped_by_principal: 'You stopped it.',
+      model_unavailable: 'The saved model is no longer available.',
     },
     failedToStart: 'It could not start.',
 

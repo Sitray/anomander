@@ -752,7 +752,28 @@ and keep its secrets in the operating system instead of a text file.
     que estar en marcha." while it is not running.
   - AC5: while setup is incomplete (R-28), the app's chat gets S-70 with S-171 to S-173, about the
     window instead of `.env` and `/login`; an unknown model named for both models is said once.
-    Telegram keeps S-71 to S-73.
+    Telegram keeps S-71 to S-73. S-172 reads "- Otro modelo: {modelo} ya no está disponible o no
+    existe. Elige otro en Configuración." (S-72 likewise, with its variable), since the model may
+    be one pi-ai dropped after it was saved (AC6).
+  - AC6: a saved model pi-ai's catalogue no longer lists (S1 of the 0.2 audit, as pi-ai 1.7
+    dropped `openai/o3-mini`) never switches ANOMANDER off. The shell cannot tell, so it starts the
+    daemon as usual; the daemon keeps the store, its migrations, the read API, the windows' views
+    and every scheduled job that needs no model (PRD R-28 AC4), and answers every message with the
+    guide (AC5). It says so in three places, so nothing says ANOMANDER is running as ever:
+    - its output, once at start and before the local channel listens: `anomander models
+      unavailable: <provider/id> …`. The shell reads it as it reads the listening line (DK-3) and
+      keeps the daemon `running` with the reason `model_unavailable` until it stops;
+    - the local channel: every connection gets `{ type: 'models_unavailable', inReplyTo: null,
+      models: ['<provider/id>', …] }` (`ChatModelsUnavailable` in `packages/protocol`) as it opens,
+      as `login_waiting` is pushed. It answers no request and is optional: a window that ignores
+      it still gets the guide in the chat. What the window knew of it ends with its connection;
+    - the window's status: "Falta un modelo" ("A model is missing") instead of "En marcha", with
+      "El modelo guardado ({modelo}) ya no está disponible. Elige otro en Configuración. Mientras,
+      solo sigue funcionando lo que no usa la IA, como los recordatorios." and "Configurar"; the
+      setup opens by itself. The menu bar says "ANOMANDER necesita otro modelo: el guardado ya no
+      está disponible" ("ANOMANDER needs another model: the saved one is no longer available")
+      and still offers "Detener ANOMANDER". "Probar" answers "ANOMANDER no conoce ese modelo.
+      Elige otro." (AC4) with no call.
 
 - DK-24 "Permitir siempre" on a connection (backlog B24, 2026-11-25: "Connections ask "Permitir"
   even to read (presets saved with `readOnly: []`, `ConnectionsScreen.tsx:597`) and show raw JSON

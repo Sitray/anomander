@@ -17,9 +17,10 @@ export interface StatusView {
 }
 
 /**
- * `unavailableModels`: S1 (0.2 audit), the models the setup names that the running daemon says
- * pi-ai's catalogue lacks; it runs, but nothing that needs the model does, so it is not "running"
- * as ever: the setup is where to pick another.
+ * S1 (0.2 audit): a running daemon whose saved model pi-ai's catalogue lacks does nothing that
+ * needs the model, so it is not "running" as ever: the setup is where to pick another. The shell
+ * says so with `model_unavailable`; `unavailableModels`, which the chat's connection gets from
+ * the daemon, names them.
  */
 export const describeStatus = (
   { state, reason, lastError }: DaemonStatus,
@@ -28,7 +29,7 @@ export const describeStatus = (
   const { status } = strings;
   switch (state) {
     case 'running':
-      if (unavailableModels.length > 0) {
+      if (reason === 'model_unavailable' || unavailableModels.length > 0) {
         return {
           tone: 'alert',
           title: status.modelUnavailable,
