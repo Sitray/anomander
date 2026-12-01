@@ -344,10 +344,12 @@ export const memoryNotesFor = (db: Database.Database, words: string): MemoryNote
  */
 export const forgetMemoryAndItsTurns = (db: Database.Database, id: number): boolean => {
   const forgotten = forgetMemoryAndItsTurnsIn(db, id);
-  eraseInBackups(db, (copy) => {
-    if (!hasTable(copy, 'memory_texts') || sameMemoriesIn(db, copy, [id]).length === 0) return;
-    if (hasTable(copy, 'conversation')) forgetMemoryAndItsTurnsIn(copy, id);
-    else forgetMemoriesIn(copy, [id]);
+  eraseInBackups(db, {
+    needs: (copy) => toForgetIn(db, copy, [id]).length > 0,
+    erase: (copy) => {
+      if (hasTable(copy, 'conversation')) forgetMemoryAndItsTurnsIn(copy, id);
+      else forgetMemoriesIn(copy, [id]);
+    },
   });
   return forgotten;
 };
@@ -383,8 +385,9 @@ export const forgetMemories = (
   onForgotten?: () => void,
 ): number[] => {
   const forgotten = forgetMemoriesIn(db, ids, onForgotten);
-  eraseInBackups(db, (copy) => {
-    if (hasTable(copy, 'memory_texts')) forgetMemoriesIn(copy, sameMemoriesIn(db, copy, ids));
+  eraseInBackups(db, {
+    needs: (copy) => toForgetIn(db, copy, ids).length > 0,
+    erase: (copy) => forgetMemoriesIn(copy, toForgetIn(db, copy, ids)),
   });
   return forgotten;
 };
@@ -428,3 +431,13 @@ const sameMemoriesIn = (
     return here !== undefined && JSON.stringify(theirs.get(id)) === JSON.stringify(here);
   });
 };
+
+/** R-23 AC7: of `ids`, the memories still current in the backup `copy` that are the same as here. */
+const toForgetIn = (
+  db: Database.Database,
+  copy: Database.Database,
+  ids: readonly number[],
+): number[] =>
+  hasTable(copy, 'memory_texts')
+    ? sameMemoriesIn(db, copy, ids).filter((id) => isCurrentMemory(copy, id))
+    : [];

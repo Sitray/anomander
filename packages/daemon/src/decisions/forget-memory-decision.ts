@@ -1,5 +1,6 @@
 import { buttons, strings } from '@anomander/protocol';
 import { z } from 'zod';
+import { BackupsNotErasedError } from '../store/backup.ts';
 import {
   answerCompleted,
   answerDecision,
@@ -27,6 +28,17 @@ export interface ForgetMemoryDecisionDeps {
   clearRecentTurns: () => void;
 }
 
+/** Runs `erase`; returns the failure of its backup copies, if any. Any other failure is thrown. */
+const whenBackupsFail = (erase: () => unknown): BackupsNotErasedError | null => {
+  try {
+    erase();
+    return null;
+  } catch (error) {
+    if (error instanceof BackupsNotErasedError) return error;
+    throw error;
+  }
+};
+
 const forgetMemoryPayload = z.object({ memory_ids: z.array(z.int().positive()) });
 
 export const createForgetMemoryAnswerHandler =
@@ -46,8 +58,16 @@ export const createForgetMemoryAnswerHandler =
       option === buttons.yes ? answerStarted(db, decision.proposal_id, 'principal', at) : null;
     if (option === buttons.yes) {
       // B83: the "Sí" that forgets one of them marks so in the same transaction.
-      forgetMemories(db, memoryIds, () => answerErased(db, decision.proposal_id));
-      clearRecentTurns();
+      // R-23 AC7: a backup copy that could not be erased fails the "Sí" only once the memories
+      // and the stored conversation are both erased here, so the question stays open and nothing
+      // it erased stays in the database.
+      const notErased = [
+        whenBackupsFail(() =>
+          forgetMemories(db, memoryIds, () => answerErased(db, decision.proposal_id)),
+        ),
+        whenBackupsFail(clearRecentTurns),
+      ].find((failure) => failure !== null);
+      if (notErased !== undefined) throw notErased;
     }
     db.transaction(() => {
       answerDecision(db, decision.id, null);

@@ -292,3 +292,52 @@ describe('a backup copy that cannot be erased', () => {
     expect(storedConversation(db, 10)).toEqual([]);
   });
 });
+
+describe('copies that are damaged, unreadable or left alone', () => {
+  // Root reads a file of mode 000 anyway.
+  it.skipIf(process.getuid?.() === 0)(
+    'a truncated copy, one of mode 000 and a folder under a backup name stay as they were',
+    () => {
+      const forgotten = remember(db, `Su clave es ${SECRET}`, `mi clave ${SECRET}`, 'telegram:2');
+      for (let i = 0; i < 200; i += 1) turn(db, `mensaje ${i} ${SECRET} ${'x'.repeat(200)}`, 'Ok.');
+      const good = backupDatabaseDaily(db, new Date('2026-11-23T03:00:00Z'));
+      const full = readFileSync(good);
+      const truncated = `${path}.backup-daily-20261122T030000Z`;
+      writeFileSync(truncated, full.subarray(0, Math.floor(full.length / 3)), { mode: 0o600 });
+      const unreadable = `${path}.backup-daily-20261121T030000Z`;
+      writeFileSync(unreadable, full, { mode: 0o600 });
+      chmodSync(unreadable, 0o000);
+      const folder = `${path}.backup-v8-20261120T030000Z`;
+      mkdirSync(folder);
+      const cut = readFileSync(truncated);
+
+      let failure: unknown;
+      try {
+        forgetMemories(db, [forgotten]);
+      } catch (error) {
+        failure = error;
+      }
+      expect(() => forgetConversation(db)).toThrow(/backup copies/);
+
+      expect((failure as Error).message).not.toContain(scratch);
+      expect(readFileSync(truncated).equals(cut)).toBe(true);
+      expect(modeOf(unreadable)).toBe(0o000);
+      chmodSync(unreadable, 0o600);
+      expect(readFileSync(unreadable).equals(full)).toBe(true);
+      expect(statSync(folder).isDirectory()).toBe(true);
+      expect(holdsSecret(good)).toBe(false);
+      expect(holdsSecret(path)).toBe(false);
+    },
+  );
+
+  it('a read-only copy with nothing to erase is neither written nor made writable', () => {
+    const [daily] = backUp() as [string, string];
+    chmodSync(daily, 0o400);
+    const bytes = readFileSync(daily);
+
+    expect(forgetConversation(db)).toBe(0);
+
+    expect(modeOf(daily)).toBe(0o400);
+    expect(readFileSync(daily).equals(bytes)).toBe(true);
+  });
+});

@@ -945,23 +945,28 @@ now, is already there, and keeps the seven newest daily copies; the copies taken
 are pruned apart. It runs in a `finally`, so also when retention failed; after a successful
 retention the copy holds nothing retention erased. What a replaced memory, an erased action or
 retention erases stays in the older copies until newer ones replace them: seven days for daily
-copies when the daemon runs every day, longer when it does not (PRD §16).
+copies when the daemon runs every day, longer when it does not (PRD §16). A copy that cannot be
+written is logged by its error code only, never its path, and is made at the next run; the daemon
+keeps running. The copies sit on the same disk as the database.
 
 **Erasing in the backups** (PRD R-23 AC7). `forgetMemories`, `forgetMemoryAndItsTurns` and
-`forgetConversation` erase the database, then call `eraseInBackups` (`src/store/backup.ts`) with
-the same erase for each copy: every `<db>.backup-v<n>-…` and `<db>.backup-daily-…` is opened with
-`foreign_keys`, `recursive_triggers` and `secure_delete` on, erased with the same statements on the
-tables it has (`hasTable`: a copy taken before migration 0004 has no `memory_texts`, one before 0009
-no `conversation`), vacuumed when it changed, and set to mode 600. A memory is erased in a copy only
-when the copy holds that id as the same assertion (subject, source, `valid_at`, `created_at`), and
-also when it was already forgotten in the database, so a `Sí` pressed again after a failure reaches
-the copy. Leftover `.partial` copies and their `-journal` are deleted first. A copy that cannot be
-opened or erased is left untouched; the others are still erased, and then `BackupsNotErasedError`
-is thrown, with the count and error codes, never a path: the chat replies S-22 and the window's
-erase fails. It all runs synchronously, so no backup of the same process can be taken in between,
-and the daemon lock keeps a second daemon away. A copy that cannot be written is logged by
-its error code only, never its path, and is made at the next run; the daemon keeps running. The
-copies sit on the same disk as the database.
+`forgetConversation` erase the database, then call `eraseInBackups` (`src/store/backup.ts`) with the
+same erase for each copy: every `<db>.backup-v<n>-…` and `<db>.backup-daily-…` is first opened
+read-only and asked whether it holds anything to erase; one that does not is never written nor its
+mode changed. Otherwise it is opened with `foreign_keys`, `recursive_triggers` and `secure_delete`
+on, erased with the same statements on the tables it has (`hasTable`: a copy taken before migration
+0004 has no `memory_texts`, one before 0009 no `conversation`), vacuumed and set to mode 600. A
+memory is erased in a copy only when the copy holds that id as the same assertion (subject, source,
+`valid_at`, `created_at`), and also when it was already forgotten in the database, so a `Sí` pressed
+again after a failure reaches the copy. Leftover `.partial` copies and their `-journal` are deleted
+first. A copy that cannot be opened or erased is left untouched; the others are still erased, and
+then `BackupsNotErasedError` is thrown, with the count and error codes, never a path. The
+`forget_memory` answer on `Sí` erases the memories and the stored conversation before it throws it,
+so the question stays open with nothing left in the database; the `forget_history` answer erases the
+actions first, then the conversation, which throws it. The chat replies S-22 and the window's erase
+fails. A copy that can never be erased keeps every erase failing until the principal deletes it
+(`<db>.backup-*`). It all runs synchronously, so no backup of the same process can be taken in
+between, and the daemon lock keeps a second daemon away.
 
 **Ledger export.** `exportLedger` (B5, `src/store/export.ts`) writes the read views of RA-1
 (`gastos`, `lineas_de_compra`, `pendientes_de_confirmar`) as one CSV file each (RFC 4180, CRLF,

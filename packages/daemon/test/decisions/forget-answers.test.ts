@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buttons, HISTORY_LIMIT, strings } from '@anomander/protocol';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -638,5 +641,55 @@ describe('the "erased" mark and the erase are kept or lost together (B83)', () =
     const answer = createForgetMemoryAnswerHandler({ clearRecentTurns: () => turns.clear() });
     const reply = await answer({ db, decision: decisionOf(decisionId), option: buttons.no, now });
     expect(reply.text).toBe(strings.notForgotten());
+  });
+});
+
+describe('a "Sí" with a backup copy that cannot be erased (R-23 AC7)', () => {
+  let scratch: string;
+
+  beforeEach(() => {
+    db.close();
+    scratch = mkdtempSync(join(tmpdir(), 'anomander-forget-answer-'));
+    db = openDatabase(join(scratch, 'anomander.db'));
+    applyMigrations(db);
+    turns = createRecentTurns({ db, now: () => AT, logger });
+  });
+
+  afterEach(() => {
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  it('forget_memory erases the memory and the conversation, then fails and keeps the question open', async () => {
+    const id = saveMemory(db, {
+      text: 'Es vegetariano',
+      quote: 'soy vegetariano',
+      said: true,
+      confidence: 1,
+      message: 'soy vegetariano',
+      source: 'telegram:1',
+      replaces: null,
+      receivedAt: AT.toISOString(),
+      now: AT.toISOString(),
+    });
+    turns.add('olvida que soy vegetariano', { text: '¿Olvido esto?\n· Es vegetariano' }, 'app');
+    const decisionId = openForgetMemoryDecision(db, {
+      memoryIds: [id],
+      question: strings.confirmForget([]),
+      options: [buttons.yes, buttons.no],
+      now: AT.toISOString(),
+    });
+    writeFileSync(join(scratch, 'anomander.db.backup-daily-20261121T030000Z'), 'not a database', {
+      mode: 0o600,
+    });
+    const answer = createForgetMemoryAnswerHandler({ clearRecentTurns: turns.clear });
+
+    for (const _attempt of [1, 2]) {
+      await expect(
+        answer({ db, decision: decisionOf(decisionId), option: buttons.yes, now }),
+      ).rejects.toThrow(/1 of 1 backup copies/);
+      expect(listMemories(db)).toEqual([]);
+      expect(conversation()).toEqual([]);
+      expect(asOpenDecision(loadDecision(db, decisionId))).not.toBeNull();
+    }
   });
 });

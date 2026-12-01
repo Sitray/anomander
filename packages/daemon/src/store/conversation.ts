@@ -109,8 +109,11 @@ export const conversationErasures = (db: Database.Database): number => erasures.
 export const forgetConversation = (db: Database.Database): number => {
   erasedOnce(db);
   const changes = eraseConversation(db);
-  eraseInBackups(db, (copy) => {
-    if (hasTable(copy, 'conversation')) eraseConversation(copy);
+  eraseInBackups(db, {
+    needs: (copy) =>
+      hasTable(copy, 'conversation') &&
+      copy.prepare('SELECT 1 FROM conversation LIMIT 1').get() !== undefined,
+    erase: eraseConversation,
   });
   return changes;
 };

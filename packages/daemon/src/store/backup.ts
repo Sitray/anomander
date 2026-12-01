@@ -92,19 +92,18 @@ export class BackupsNotErasedError extends Error {
 /**
  * R-23 AC7 (audit of 2026-12-01): applies `erase`, the same erase the database just had, to every
  * backup copy beside it, daily and taken before migrations, so what a forget erases survives in no
- * copy while the copies stay recovery points. `erase` gets each copy open with the pragmas the
- * database runs with (`secure_delete` among them) and must touch only the tables the copy has: a
- * copy taken before a migration may lack some. A copy that changed is then vacuumed, so its freed
- * pages are gone, and keeps mode 600. A leftover `.partial` (B54), never a backup but maybe holding
- * the text, is deleted first. A copy that cannot be opened or erased is left untouched, never
- * deleted or truncated; the others are still erased, and then `BackupsNotErasedError` is thrown.
- * Synchronous from start to end, as every copy is written, so no backup of this process is taken
- * meanwhile; the daemon lock keeps any other daemon away. An in-memory database has no copies.
+ * copy while the copies stay recovery points. Each copy is first opened read-only and asked
+ * `needs`: a copy with nothing to erase is never written, nor its mode changed. Otherwise `erase`
+ * gets it open with the pragmas the database runs with (`secure_delete` among them); both must
+ * touch only the tables the copy has, as a copy taken before a migration may lack some
+ * (`hasTable`). The erased copy is then vacuumed, so its freed pages are gone, and set to mode 600.
+ * A leftover `.partial` (B54), never a backup but maybe holding the text, is deleted first. A copy
+ * that cannot be opened or erased is left as it was, never deleted or truncated; the others are
+ * still erased, and then `BackupsNotErasedError` is thrown. Synchronous from start to end, as every
+ * copy is written, so no backup of this process is taken meanwhile; the daemon lock keeps any other
+ * daemon away. An in-memory database has no copies.
  */
-export const eraseInBackups = (
-  db: Database.Database,
-  erase: (copy: Database.Database) => void,
-): void => {
+export const eraseInBackups = (db: Database.Database, copyErase: CopyErase): void => {
   if (db.memory) return;
   const folder = dirname(db.name);
   const pattern = namePattern(basename(db.name), ANY_BACKUP);
@@ -113,7 +112,7 @@ export const eraseInBackups = (
   const reasons: string[] = [];
   for (const name of copies) {
     try {
-      eraseInCopy(join(folder, name), erase);
+      eraseInCopy(join(folder, name), copyErase);
     } catch (error) {
       reasons.push(errorCode(error));
     }
@@ -121,22 +120,44 @@ export const eraseInBackups = (
   if (reasons.length > 0) throw new BackupsNotErasedError(reasons.length, copies.length, reasons);
 };
 
+/** How `eraseInBackups` erases one copy. */
+export interface CopyErase {
+  /** Whether the copy, open read-only, holds anything to erase. */
+  needs: (copy: Database.Database) => boolean;
+  /** The erase, on the copy open for writing. */
+  erase: (copy: Database.Database) => void;
+}
+
 /** Whether the database, maybe a copy taken by an older schema, has the table `name`. */
 export const hasTable = (db: Database.Database, name: string): boolean =>
   db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
   undefined;
 
-const eraseInCopy = (file: string, erase: (copy: Database.Database) => void): void => {
-  const copy = new Database(file, { fileMustExist: true });
+// The copy is opened as `openDatabase` runs the database, keeping its own journal mode.
+const openCopy = (file: string, readonly: boolean): Database.Database => {
+  const copy = new Database(file, { fileMustExist: true, readonly });
   try {
-    // As `openDatabase` runs the database, keeping the copy's own journal mode.
     copy.pragma('foreign_keys = ON');
     copy.pragma('recursive_triggers = ON');
     copy.pragma('secure_delete = ON');
-    const changes = () => copy.prepare<[], { n: number }>('SELECT total_changes() AS n').get()?.n;
-    const before = changes();
+    return copy;
+  } catch (error) {
+    copy.close();
+    throw error;
+  }
+};
+
+const eraseInCopy = (file: string, { needs, erase }: CopyErase): void => {
+  const reading = openCopy(file, true);
+  try {
+    if (!needs(reading)) return;
+  } finally {
+    reading.close();
+  }
+  const copy = openCopy(file, false);
+  try {
     erase(copy);
-    if (changes() !== before) copy.exec('VACUUM');
+    copy.exec('VACUUM');
   } finally {
     copy.close();
   }
