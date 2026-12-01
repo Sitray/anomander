@@ -121,8 +121,9 @@ export const CheckIcon = () => (
 );
 
 /**
- * The app icon's ring and dot, as a status light and as the empty chat's mark: the ring is the
- * daemon, the dot is lit while it runs.
+ * The app icon's two links, as a status light and as the empty chat's mark: the large link is the
+ * daemon, the small one is lit while it runs. The classes keep the names the styles know them by:
+ * `mark-ring` is stroked, `mark-dot` is filled, and it opens where the large link passes over it.
  */
 export const Mark = ({ size = 16 }: { size?: number }) => (
   <svg
@@ -133,7 +134,10 @@ export const Mark = ({ size = 16 }: { size?: number }) => (
     aria-hidden="true"
     focusable="false"
   >
-    <circle className="mark-ring" cx="8" cy="8" r="6" fill="none" strokeWidth="2" />
-    <circle className="mark-dot" cx="8" cy="8" r="2.5" />
+    <circle className="mark-ring" cx="6.85" cy="6.85" r="4.9" fill="none" strokeWidth="2" />
+    <path
+      className="mark-dot"
+      d="M7.47 13.14A4.1 4.1 0 1 0 6.84 10.33A3.48 3.48 0 0 0 9.03 9.56A2.3 2.3 0 1 1 9.39 12.64A6.32 6.32 0 0 1 7.47 13.14Z"
+    />
   </svg>
 );

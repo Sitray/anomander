@@ -16,8 +16,9 @@ const DIMMED: f32 = 0.42;
 
 /// In the menu bar, a template image: black, with the shape in the alpha channel, so macOS tints
 /// it for the light and dark menu bars. On the taskbar, the same shape drawn light with a dark
-/// rim, so it reads on a light taskbar and on a dark one. The mark is always ANOMANDER's "A", so the icon is recognised whatever the
-/// state; the state is how it is drawn (DK-6 AC1):
+/// rim, so it reads on a light taskbar and on a dark one. The mark is always ANOMANDER's two
+/// interlaced links, so the icon is recognised whatever the state; the state is how it is drawn
+/// (DK-6 AC1):
 /// - running: the solid mark;
 /// - stopped: the mark dimmed;
 /// - starting: the mark dimmed, with a small ring that says something is on its way;
@@ -189,32 +190,59 @@ fn rimmed(shape: &[u8], width: u32) -> Vec<u8> {
     rgba
 }
 
-/// The distance from a point to the segment from `a` to `b`: a stroke with round ends is every
-/// point closer than half its width.
-fn distance_to_segment(point: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (abx, aby) = (b.0 - a.0, b.1 - a.1);
-    let (apx, apy) = (point.0 - a.0, point.1 - a.1);
-    let along = ((apx * abx + apy * aby) / (abx * abx + aby * aby)).clamp(0.0, 1.0);
-    let (dx, dy) = (apx - abx * along, apy - aby * along);
-    (dx * dx + dy * dy).sqrt()
+/// One link of the mark: a ring, given by its centre, the radius of its middle line and half its
+/// width.
+struct Link {
+    centre: (f32, f32),
+    radius: f32,
+    half: f32,
 }
 
-/// The "A": two legs from the apex and a crossbar.
+impl Link {
+    /// How far a point is from the ring's middle line.
+    fn off_line(&self, point: (f32, f32)) -> f32 {
+        ((point.0 - self.centre.0).hypot(point.1 - self.centre.1) - self.radius).abs()
+    }
+}
+
+/// The large link, up and to the left.
+const LARGE: Link = Link {
+    centre: (15.8, 15.8),
+    radius: 9.8,
+    half: 2.0,
+};
+/// The small link, down and to the right, through the large one.
+const SMALL: Link = Link {
+    centre: (23.9, 23.9),
+    radius: 6.4,
+    half: 1.8,
+};
+/// Where the middle lines of the two links cross: the small link passes over the large one at
+/// the first, and under it at the second.
+const SMALL_OVER: (f32, f32) = (25.42, 17.68);
+const SMALL_UNDER: (f32, f32) = (17.68, 25.42);
+/// The clear line between a link and the one that passes over it.
+const BETWEEN: f32 = 1.5;
+/// How far around a crossing the link underneath gives way: more than the crossing itself, less
+/// than the way to the other crossing.
+const CROSSING: f32 = 4.6;
+
+/// The two links, interlaced: at each crossing the link underneath stops short of the one on top.
 fn in_mark(point: (f32, f32)) -> bool {
-    const APEX: (f32, f32) = (18.0, 5.5);
-    const LEFT_FOOT: (f32, f32) = (7.5, 30.0);
-    const RIGHT_FOOT: (f32, f32) = (28.5, 30.0);
-    const LEG: f32 = 2.5;
-    const BAR: f32 = 2.0;
-    distance_to_segment(point, APEX, LEFT_FOOT) <= LEG
-        || distance_to_segment(point, APEX, RIGHT_FOOT) <= LEG
-        || distance_to_segment(point, (11.5, 22.5), (24.5, 22.5)) <= BAR
+    // A link gives way where the one on top, and the clear line beside it, pass at a crossing.
+    let gives_way = |above: &Link, crossing: (f32, f32)| {
+        (point.0 - crossing.0).hypot(point.1 - crossing.1) <= CROSSING
+            && above.off_line(point) <= above.half + BETWEEN
+    };
+    let large = LARGE.off_line(point) <= LARGE.half && !gives_way(&SMALL, SMALL_OVER);
+    let small = SMALL.off_line(point) <= SMALL.half && !gives_way(&LARGE, SMALL_UNDER);
+    large || small
 }
 
 /// How opaque the icon is at a point, from 0 to 1.
 fn opacity(tray: Tray, look: Look, frame: u8, x: f32, y: f32) -> f32 {
-    // The badge sits in the corner the mark leaves empty, where a notification badge goes, with
-    // a clear gap around it so it reads at 18 points and the mark stays whole.
+    // The badge sits in the corner the mark leaves emptiest, where a notification badge goes,
+    // with a clear gap around it so it reads at 18 points; the large link gives way to it.
     const BADGE: (f32, f32) = (29.0, 7.5);
     const BADGE_RADIUS: f32 = 6.0;
     const GAP: f32 = 1.5;
@@ -365,6 +393,34 @@ mod tests {
     }
 
     #[test]
+    fn the_mark_is_two_interlaced_links() {
+        let rgba = icon_rgba(Tray::MenuBar, Look::Running, 0);
+        let alpha = |x: f32, y: f32| rgba[((y as u32 * SIZE + x as u32) * 4 + 3) as usize];
+        // Ink on each link, away from the other: the large one's left, the small one's right.
+        assert_eq!(alpha(LARGE.centre.0 - LARGE.radius, LARGE.centre.1), 255);
+        assert_eq!(alpha(SMALL.centre.0 + SMALL.radius, SMALL.centre.1), 255);
+        // Each link is a ring: clear inside. The large link crosses the middle of the small one,
+        // so the small one's clear part is the far side of its hole.
+        assert_eq!(alpha(LARGE.centre.0 - 3.0, LARGE.centre.1 - 3.0), 0);
+        assert_eq!(alpha(SMALL.centre.0 + 2.0, SMALL.centre.1 + 2.0), 0);
+        // Interlaced: at each crossing the link on top is whole, and the one underneath stops
+        // short of it, leaving a clear line on the way in.
+        for (over, under, crossing) in [(&SMALL, &LARGE, SMALL_OVER), (&LARGE, &SMALL, SMALL_UNDER)]
+        {
+            assert_eq!(alpha(crossing.0, crossing.1), 255);
+            // Along the lower link's middle line, just past the upper link's edge.
+            let from_centre = (crossing.0 - under.centre.0, crossing.1 - under.centre.1);
+            let turn = (over.half + BETWEEN / 2.0) / under.radius;
+            for turn in [turn, -turn] {
+                let (sin, cos) = turn.sin_cos();
+                let x = under.centre.0 + from_centre.0 * cos - from_centre.1 * sin;
+                let y = under.centre.1 + from_centre.0 * sin + from_centre.1 * cos;
+                assert!(alpha(x, y) < 128, "no clear line at ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
     fn working_keeps_the_mark_whole_and_puts_the_dots_beside_it() {
         let wide = width(Tray::MenuBar, Look::Working);
         assert!(wide > SIZE);
@@ -469,12 +525,12 @@ mod tests {
     fn on_the_taskbar_the_mark_is_light_inside_a_dark_rim() {
         let rgba = icon_rgba(Tray::Taskbar, Look::Running, 0);
         let pixel = |x: u32, y: u32| &rgba[((y * SIZE + x) * 4) as usize..][..4];
-        // The middle of the crossbar is the mark: white and solid.
-        assert_eq!(pixel(18, 22), [255, 255, 255, 255]);
-        // Just under it is the rim: black and solid.
-        assert_eq!(pixel(18, 25), [0, 0, 0, 255]);
+        // The left of the large link is the mark: white and solid.
+        assert_eq!(pixel(5, 15), [255, 255, 255, 255]);
+        // Just outside it is the rim: black and solid.
+        assert_eq!(pixel(3, 15), [0, 0, 0, 255]);
         // Further off, nothing.
-        assert_eq!(pixel(18, 28)[3], 0);
+        assert_eq!(pixel(0, 15)[3], 0);
         // The same shapes as the menu bar's, with the rim around them.
         let template = icon_rgba(Tray::MenuBar, Look::Running, 0);
         for (drawn, shape) in rgba.chunks(4).zip(template.chunks(4)) {
@@ -501,6 +557,28 @@ mod tests {
                         assert_eq!(working[index..index + 4], running[index..index + 4]);
                     }
                 }
+            }
+        }
+    }
+
+    /// To look at the drawing: writes each look of both trays as raw RGBA, named
+    /// `<tray>-<look>-<width>x<height>.rgba`, to the folder in `ANOMANDER_TRAY_DUMP`. Run it with
+    /// `cargo test dump_the_icons -- --ignored`.
+    #[test]
+    #[ignore = "writes the icons to a folder, to look at them"]
+    fn dump_the_icons() {
+        let folder = std::env::var_os("ANOMANDER_TRAY_DUMP").expect("ANOMANDER_TRAY_DUMP");
+        let folder = std::path::PathBuf::from(folder);
+        for (tray, tray_name) in [(Tray::MenuBar, "menubar"), (Tray::Taskbar, "taskbar")] {
+            for (look, look_name) in [
+                (Look::Running, "running"),
+                (Look::Stopped, "stopped"),
+                (Look::Working, "working"),
+                (Look::Starting, "starting"),
+                (Look::Failing, "failing"),
+            ] {
+                let name = format!("{tray_name}-{look_name}-{}x{SIZE}.rgba", width(tray, look));
+                std::fs::write(folder.join(name), icon_rgba(tray, look, 9)).unwrap();
             }
         }
     }

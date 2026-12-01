@@ -1,8 +1,13 @@
 <p align="center">
-  <img src="docs/media/chat.jpg" alt="ANOMANDER's chat window: “€23 dinner at Casa Julián” is logged as a restaurants expense" width="820">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg">
+    <img src="docs/media/logo.svg" alt="ANOMANDER" width="420">
+  </picture>
 </p>
 
-<h1 align="center">ANOMANDER</h1>
+<p align="center">
+  <img src="docs/media/chat.jpg" alt="ANOMANDER's chat window: “€23 dinner at Casa Julián” is logged as a restaurants expense" width="820">
+</p>
 
 <p align="center">
   A personal assistant on your computer that keeps your expenses, uses your tools and acts on your screen,<br>
