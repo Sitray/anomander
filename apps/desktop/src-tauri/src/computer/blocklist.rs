@@ -172,21 +172,6 @@ pub fn blocked(app: &AppIdentity, own_pid: i32) -> Option<Label> {
         .map(|entry| entry.label)
 }
 
-/// How the principal knows an app that could not be identified: it may be any of the list.
-const UNIDENTIFIED: Label = Label {
-    es: "una app que no puedo identificar",
-    en: "an app I can't identify",
-};
-
-/// Why the app an action targets may not be, as `blocked`; an app that could not be read
-/// (`None`) is refused too, whoever allowed the step, since it may be one of the list.
-pub fn refused(app: Option<&AppIdentity>, own_pid: i32) -> Option<Label> {
-    match app {
-        Some(app) => blocked(app, own_pid),
-        None => Some(UNIDENTIFIED),
-    }
-}
-
 /// `bundle` is `listed` or one of its helpers (`listed.something`), in any case.
 fn bundle_matches(bundle: &str, listed: &str) -> bool {
     let (bundle, listed) = (bundle.to_lowercase(), listed.to_lowercase());
@@ -344,19 +329,5 @@ mod tests {
             blocked(&app(Some("com.example.renamed"), "1Password"), OWN_PID),
             Some("1Password")
         );
-    }
-
-    #[test]
-    fn an_app_that_could_not_be_read_is_refused_and_a_read_one_as_before() {
-        let unread = super::refused(None, OWN_PID).unwrap();
-        assert_eq!(unread.in_(Locale::Es), "una app que no puedo identificar");
-        assert_eq!(unread.in_(Locale::En), "an app I can't identify");
-        let settings = app(Some("com.apple.systempreferences"), "x");
-        assert_eq!(
-            super::refused(Some(&settings), OWN_PID).map(|label| label.in_(Locale::Es)),
-            Some("Ajustes del Sistema")
-        );
-        let safari = app(Some("com.apple.Safari"), "Safari");
-        assert_eq!(super::refused(Some(&safari), OWN_PID), None);
     }
 }

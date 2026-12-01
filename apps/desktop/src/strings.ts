@@ -229,6 +229,9 @@ const es = {
     /** T1b: the step targets an app ANOMANDER never acts on; the task ends. */
     computerBlocked: (app: string) =>
       `No actúo sobre ${app}: es una app protegida. He detenido la tarea.`,
+    /** T1b: the shell could not tell which app the step would act on; nothing was done. */
+    computerUnidentified:
+      'No lo he hecho: no he podido identificar la app que tienes delante. He detenido la tarea.',
     get computerPermission() {
       return onWindows()
         ? 'Todavía no puedo usar tu ordenador en Windows.'
@@ -928,6 +931,8 @@ const en: Strings = {
       label === '' ? `On screen: an unnamed ${noun}.` : `On screen: the ${noun} “${label}”.`,
     computerBlocked: (app: string) =>
       `I don't act on ${app}: it's a protected app. I've stopped the task.`,
+    computerUnidentified:
+      "I didn't do it: I couldn't identify the app in front of you. I've stopped the task.",
     get computerPermission() {
       return onWindows()
         ? "I can't use your computer on Windows yet."

@@ -26,6 +26,9 @@ pub const CAREFUL: &str = "computer_careful";
 /// The step targets an app of the blocklist: nothing was done, and the task ends. Followed by
 /// `:` and the app's name.
 pub const BLOCKED: &str = "computer_blocked";
+/// The app the step targets could not be identified, so it may be one of the blocklist: nothing
+/// was done, and the task ends, whoever allowed the step.
+pub const UNIDENTIFIED: &str = "computer_unidentified";
 
 /// The longest text one action types, as the daemon's planner.
 const MAX_TEXT_CHARS: usize = 500;
@@ -291,7 +294,10 @@ fn guard(step: &Step, permitted: bool, screen: &dyn Screen, own_pid: i32) -> Res
         Step::Click { x, y, .. } | Step::Scroll { x, y, .. } => screen.app_at(x, y),
         Step::Text(_) | Step::Key { .. } => screen.focused_app(),
     };
-    if let Some(label) = blocklist::refused(app.as_ref(), own_pid) {
+    let Some(app) = app else {
+        return Err(UNIDENTIFIED.into());
+    };
+    if let Some(label) = blocklist::blocked(&app, own_pid) {
         return Err(format!("{BLOCKED}:{}", label.in_(locale::current())));
     }
     if permitted {
@@ -907,8 +913,6 @@ mod tests {
         };
         assert_eq!(guarded(tab, false, &nowhere), Err(UNIDENTIFIED.into()));
     }
-
-    const UNIDENTIFIED: &str = "computer_blocked:una app que no puedo identificar";
 
     #[test]
     fn an_app_that_cannot_be_identified_is_never_acted_on_even_when_allowed() {

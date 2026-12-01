@@ -226,10 +226,11 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   same examples. No action reaches an app of the blocklist (`computer/blocklist.rs`), permitted
   or not: ANOMANDER itself, System Settings, SecurityAgent, loginwindow, the system's permission
   and authentication prompts, Keychain Access, Passwords, 1Password, Bitwarden, Dashlane,
-  LastPass, KeePassXC, Enpass, Proton Pass, NordPass and Keeper, and an app the shell cannot
-  identify, which may be any of them; the shell answers `computer_blocked:<app>` ("una app que
-  no puedo identificar" for the last) and the chat ends the task with "No actúo sobre <app>: es
-  una app protegida. He detenido la tarea."
+  LastPass, KeePassXC, Enpass, Proton Pass, NordPass and Keeper; the shell answers
+  `computer_blocked:<app>` and the chat ends the task with "No actúo sobre <app>: es una app
+  protegida. He detenido la tarea." Nor does any action reach an app the shell cannot identify,
+  which may be one of them: it answers `computer_unidentified` and the chat ends the task with
+  "No lo he hecho: no he podido identificar la app que tienes delante. He detenido la tarea."
 - **A task with connections** (DK-11) is asked in words, as a plain text the daemon routes
   (DK-13). The daemon runs it; a call that needs permission arrives as a reply with
   "Permitir" and "Detener" buttons, pressed like any other. The servers are the ones of
