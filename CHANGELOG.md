@@ -4,11 +4,7 @@ All notable changes to ANOMANDER are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
-### Changed
-
-- A new logo and app icon: two interlaced links.
-
-## [0.2.0] - 2026-11-28
+## [0.2.0] - 2026-12-01
 
 The first release with downloads: the Mac app for Apple silicon and the Windows installer. The interface speaks English or Spanish, and the app runs on macOS and on Windows.
 
@@ -46,7 +42,8 @@ The first release with downloads: the Mac app for Apple silicon and the Windows 
 
 - **Currency in the ledger's views** (B71): `gastos` and `lineas_de_compra` say each row's currency in a new last column, `moneda`, in the read API and in `/exportar` too. `pendientes_de_confirmar` keeps its one row and adds `moneda` and `por_moneda` (each currency's count and total); with pending expenses in several currencies its `total_cents` is empty instead of a sum across currencies. The stored expenses are unchanged (migration `0010`).
 - The chat's "Adjuntar fotos" takes only images: a PDF or another file stays out of the draft with a message, instead of being sent and refused (DK-21 AC2). The model's name under the composer opens the setup (AC3). The window speaks of "tus datos" instead of a "ledger", and of services instead of MCP servers, `mcp.json`, a proxy or a package (AC4).
-- The CI workflow runs only by hand while GitHub Actions minutes are unavailable. `scripts/ci-local.sh` runs the same checks locally before a merge to `main`.
+- A new logo and app icon: two interlaced links.
+- CI runs on every pull request and every push to `main`; `scripts/ci-local.sh` runs the same checks a Mac can run before a pull request is opened.
 - CI also runs Biome, the typecheck and Vitest on Linux (`check-linux`), and starts the built daemon image until its health check says healthy. `scripts/ci-local.sh` runs the same smoke start when Docker is running.
 - Dependencies: Dependabot proposes weekly grouped updates for pnpm, Cargo and the GitHub actions; every action is pinned to a commit SHA; CI audits the locked dependencies (`pnpm audit --audit-level high`, `cargo audit`); pnpm installs only versions published at least a day ago (`minimumReleaseAge`). `scripts/ci-local.sh` runs the pnpm audit, and the cargo audit where `cargo-audit` is installed.
 - `pnpm coverage` measures the test coverage with Vitest's V8 provider and prints a summary; no thresholds.
@@ -104,6 +101,7 @@ The first release with downloads: the Mac app for Apple silicon and the Windows 
 - A row's "Corregir" in Gastos left 15 minutes without text no longer leaves its question open, unseen, for 7 days: it is closed, and the row's next press asks again. The question under a reply in the chat still opens again after 15 minutes, its buttons working (B63, PRD R-17 AC6).
 - The PRD now says that a row of Gastos corrects or undoes an expense of any age, also one older than the 7 days the buttons under its reply last, as the app already did (B63, DK-17 AC6).
 - A receipt registered without asking ("Deducido y comprobado") that you correct is now shown as "Lo confirmaste", since it rests on your word; "Deshacer" on that correction shows "Deducido y comprobado" again. Receipts corrected before this keep their label (B63, PRD R-7 AC6, AC9).
+- The Pakistani rupee (`PKR`) can no longer be chosen as your currency: the Node the app bundles writes it without decimals, so the daemon refused to start with it. The window, the daemon and the setup now refuse the same currencies on every machine.
 
 ### Security
 
@@ -112,6 +110,7 @@ The first release with downloads: the Mac app for Apple silicon and the Windows 
 - Web search runs the `pi-web-access` installed with the daemon, its whole dependency tree pinned in `pnpm-lock.yaml`, instead of what `npx` resolves afresh; existing `mcp.json` files need no change.
 - The daemon log now also hides model provider keys, connection secrets, the model login and OAuth tokens, and logs a crash scrubbed instead of raw.
 - The daemon log also hides a login or OAuth token it gets after its start, a secret written JSON-escaped or URL-encoded, and the provider keys of a crash before the configuration is read; a crash line is written out before the daemon exits.
+- Dependencies: `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, command injection on Windows when starting a batch file, as MCP servers may be), `cookie` 0.18.3 (RUSTSEC-2026-0594) and `url` 2.5.9 (RUSTSEC-2026-0592) in the desktop shell.
 
 ## [0.1.0] - 2026-11-21
 
