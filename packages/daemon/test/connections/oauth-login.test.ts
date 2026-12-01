@@ -333,7 +333,8 @@ describe('connecting with OAuth', () => {
   });
 });
 
-describe('the script the app runs', () => {
+// Each test starts the script with `node`: more than Vitest's 5 s default under a full parallel run.
+describe('the script the app runs', { timeout: 20_000 }, () => {
   const script = resolve(import.meta.dirname, '../../scripts/mcp-oauth.ts');
 
   const run = (args: string[], onLine: (line: string) => Promise<void> = async () => {}) =>

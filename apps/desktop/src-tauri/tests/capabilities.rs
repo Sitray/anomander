@@ -1,4 +1,4 @@
-// On Windows the test binary carries `windows-test.manifest` (`build.rs`): without it the Tauri app
+// On Windows the test binary carries `windows.manifest` (`build.rs`), as every binary of the shell does: without it the Tauri app
 // cannot load (comctl32 v6, STATUS_ENTRYPOINT_NOT_FOUND).
 // Security L1, end to end through Tauri's own check: with the app's commands declared in
 // `build.rs`, a window may call only what its capability grants (`capabilities/*.json`). The app is
