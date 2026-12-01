@@ -18,6 +18,12 @@ updates:
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # Tauri wants @tauri-apps/api and the CLI on the `tauri` crate's minor, and the crate waits for
+      # its plugins (Cargo.lock): a minor of these comes with the crate's, by hand.
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "@tauri-apps/cli"
+        update-types: ["version-update:semver-minor"]
 
   # The desktop shell (apps/desktop/src-tauri/Cargo.lock).
   - package-ecosystem: cargo

@@ -289,7 +289,7 @@ describe('"Probar" (DK-23 AC4)', () => {
     const models = builtinModels({});
     const TEXT_MODEL = models.getModel('google', 'gemini-2.5-flash');
     /** A model pi-ai knows that reads text only. */
-    const TEXT_ONLY = models.getModel('openai', 'o3-mini');
+    const TEXT_ONLY = models.getModel('deepseek', 'deepseek-v4-pro');
     const withPhotoModel = async (
       visionModel: unknown,
       named: string,
@@ -309,7 +309,7 @@ describe('"Probar" (DK-23 AC4)', () => {
     it('says a photo model that reads no images does not, with no call and nothing spent', async () => {
       expect(TEXT_ONLY?.input).toEqual(['text']);
       const complete = vi.fn(async () => answer({}));
-      const daemon = await withPhotoModel(TEXT_ONLY, 'openai/o3-mini', { complete });
+      const daemon = await withPhotoModel(TEXT_ONLY, 'deepseek/deepseek-v4-pro', { complete });
 
       expect(await probe(daemon)).toBe('vision_model_text_only');
       expect(complete).not.toHaveBeenCalled();
@@ -317,8 +317,8 @@ describe('"Probar" (DK-23 AC4)', () => {
     });
 
     it('says so before a missing key: the photo model is chosen first', async () => {
-      const daemon = await withPhotoModel(TEXT_ONLY, 'openai/o3-mini', {
-        setupGaps: async () => [{ kind: 'provider_unconnected', providerId: 'openai' }],
+      const daemon = await withPhotoModel(TEXT_ONLY, 'deepseek/deepseek-v4-pro', {
+        setupGaps: async () => [{ kind: 'provider_unconnected', providerId: 'deepseek' }],
       });
       expect(await probe(daemon)).toBe('vision_model_text_only');
     });
