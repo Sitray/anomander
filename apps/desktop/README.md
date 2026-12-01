@@ -389,7 +389,7 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
 
 The window borrows the app icon's three colours and nothing else: bone paper in light, ink in
 dark, and one ember accent, kept for what the principal can do next and for the status light
-(the icon's ring and dot, lit while the daemon runs). The daemon's words sit on the surface as
+(the icon's two links, the small one lit while the daemon runs). The daemon's words sit on the surface as
 plain text; only what the principal sent is boxed. System font, a 13-point utility scale, a
 4-point spacing scale, both themes checked for WCAG AA, motion only for a message arriving and
 for work in progress, and none under `prefers-reduced-motion`. The tokens are at the top of

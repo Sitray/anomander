@@ -769,19 +769,18 @@ body {
     transform 900ms var(--ease-out);
 }
 
+/* The large link draws itself from the top; the small one, linked through it, pops in after. */
 .card-mark .ring {
   stroke: var(--bone);
   stroke-dasharray: 1.06;
   stroke-dashoffset: 1.06;
-  transform: rotate(-90deg);
-  transform-origin: 50% 50%;
   transition: stroke-dashoffset 900ms cubic-bezier(0.65, 0, 0.35, 1) 100ms;
 }
 
 .card-mark .dot {
   fill: var(--ember);
   transform: scale(0);
-  transform-origin: 50% 50%;
+  transform-origin: 10.9px 10.9px;
   transition: transform 480ms cubic-bezier(0.34, 1.56, 0.64, 1) 700ms;
 }
 

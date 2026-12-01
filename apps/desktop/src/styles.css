@@ -357,7 +357,7 @@ button {
   gap: var(--s1);
 }
 
-/* The ring is the daemon; the dot is lit while it runs. */
+/* The large link is the daemon; the small one is lit while it runs. */
 .mark {
   flex: none;
 }

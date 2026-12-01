@@ -4,6 +4,10 @@ All notable changes to ANOMANDER are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- A new logo and app icon: two interlaced links.
+
 ## [0.2.0] - 2026-11-28
 
 The first release with downloads: the Mac app for Apple silicon and the Windows installer. The interface speaks English or Spanish, and the app runs on macOS and on Windows.
