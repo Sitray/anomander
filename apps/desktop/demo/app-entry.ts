@@ -275,15 +275,17 @@ const answerTo = (request: ChatText | ChatButtonPress | ChatComputer): Answer =>
   }
   const text = request.text.toLowerCase();
   if (text.includes('notion')) {
-    // DK-11 AC3, DK-24: a call to a tool nobody allowed waits, with the three buttons.
+    // DK-11 AC3, DK-24: a call to a tool nobody allowed waits, with the three buttons; the
+    // question that offers "Always allow" says what it covers (DK-24 AC2), as the daemon's does.
+    const call = said.connectionCall(
+      NOTION.tool,
+      NOTION.server,
+      NOTION.summary,
+      JSON.stringify(NOTION.args, null, 2),
+    );
     return {
       afterMs: 1200,
-      text: said.connectionCall(
-        NOTION.tool,
-        NOTION.server,
-        NOTION.summary,
-        JSON.stringify(NOTION.args, null, 2),
-      ),
+      text: `${call}\n\n${said.connectionAllowAlwaysCovers(NOTION.tool, NOTION.server)}`,
       buttons: [
         { label: said.connectionAllow(), data: 'connection:demo:allow' },
         { label: said.connectionAllowAlways(), data: 'connection:demo:always' },
