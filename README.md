@@ -6,19 +6,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/chat.jpg" alt="ANOMANDER's chat window: “€23 dinner at Casa Julián” is logged as a restaurants expense" width="820">
-</p>
-
-<p align="center">
   A personal assistant on your computer that keeps your expenses, uses your tools and acts on your screen,<br>
   and asks before anything that matters.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sitray/anomander/releases/download/v0.2.0/ANOMANDER-0.2.0-demo.mp4"><b>▶ Watch the 90-second demo</b></a> (MP4, 26 MB)
+  <a href="https://github.com/Sitray/anomander/releases/download/v0.2.0/ANOMANDER-0.2.0-demo.mp4"><img src="docs/media/computer-control.gif" alt="Asked to send a draft, ANOMANDER types it in the mail app while the menu bar shows a wave, asks before pressing Send, and the notch says Finished" width="820"></a>
 </p>
 
 <p align="center">
+  <a href="https://github.com/Sitray/anomander/releases/download/v0.2.0/ANOMANDER-0.2.0-demo.mp4"><b>▶ Watch the 90-second demo</b></a> (MP4, 26 MB)<br>
+  Open source, for macOS and Windows: a Tauri 2 and Rust app, a TypeScript daemon, MCP connections and any model.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Sitray/anomander/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sitray/anomander/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/Sitray/anomander/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Sitray/anomander?include_prereleases&sort=semver"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="macOS (Apple silicon) and Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
@@ -27,6 +29,7 @@
 <p align="center">
   <a href="#download">Download</a> ·
   <a href="#what-you-can-ask-it">What you can ask it</a> ·
+  <a href="#how-its-built">How it's built</a> ·
   <a href="#getting-started">Run it with Docker and Telegram</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -58,6 +61,16 @@ You just write. ANOMANDER decides from your words whether to log something, look
 - **It knows what is true.** Every fact is kept as something you said, something it saw or something it deduced, and it tells you which. Recording an expense, yes; moving money, never.
 - **Local first, any model.** Your ledger, memory and history stay in a database on your machine and your keys in the system's secret store. Use Claude, GPT, Gemini, a local model or your ChatGPT subscription. The screenshots here were taken with Claude Fable 5.2.
 
+## How it's built
+
+- **Desktop app.** Tauri 2 and Rust for the native parts (the menu bar, the notch, the system's secret store), with a React window. It runs the same daemon as Telegram.
+- **Daemon.** TypeScript on Node 24 with a SQLite ledger. It reaches models through [pi-ai](https://github.com/earendil-works/pi) and your tools through MCP.
+- **Core.** Pure functions for truth and authority. A test forbids it from importing the daemon, any app or any provider SDK ([`docs/stack.md`](docs/stack.md)).
+- **Tests.** Vitest and fast-check property tests, the real Telegram bot run end to end against a fake Telegram API, and Rust tests. Evals measure how well models read receipts and messages ([`evals/`](evals)).
+- **CI.** Lint, typecheck and tests on macOS, Windows and Linux, a minimum Rust version check, app builds for both platforms, a Docker smoke build and dependency audits ([`ci.yml`](.github/workflows/ci.yml)).
+
+How the pieces talk is in [How it fits together](#how-it-fits-together).
+
 ## Quick start
 
 1. **[Download](#download)** the app for a Mac with Apple silicon or for Windows, and open it (the builds are unsigned: the download section says how to open them the first time).
@@ -67,8 +80,30 @@ You just write. ANOMANDER decides from your words whether to log something, look
 Prefer a server? [Run it with Docker and Telegram](#getting-started). Want to build it? See [Run the Mac app](#run-the-mac-app) or [Run the app on Windows](#run-the-app-on-windows).
 
 > Status: version 0.2.0, milestones M0 to M6 of the [PRD](PRD.md) roadmap (§17). See [What works today](#what-works-today), the [CHANGELOG](CHANGELOG.md) and the design in [`docs/`](docs).
->
-> The app speaks English, or Spanish on a computer whose language is Spanish. On Windows there is no look at the screen or task on the computer yet. Telegram replies follow `ANOMANDER_LOCALE` (`es` by default for Docker, `en` for English; the app sets it from the system's language), see PRD §12. Amounts are in `ANOMANDER_CURRENCY` (`EUR` by default); stored expenses keep their own currency.
+
+## Download
+
+Each release on [GitHub Releases](https://github.com/Sitray/anomander/releases) has the app with everything it needs, the daemon and the Node that runs it included: no checkout, Node or pnpm on your computer.
+
+| File | For |
+| --- | --- |
+| `ANOMANDER-<version>-macos-arm64.zip` | A Mac with Apple silicon (M1 or later) |
+| `ANOMANDER_<version>_x64-setup.exe` | Windows 10 or 11, 64-bit |
+
+There is no download for an Intel Mac or for Linux: on an Intel Mac, build the app from source ([Run the Mac app](#run-the-mac-app)); on Linux, run ANOMANDER with Docker ([Getting started](#getting-started)).
+
+Each file has a `.sha256` beside it to check the download: on the Mac, `shasum -a 256 -c ANOMANDER-<version>-macos-arm64.zip.sha256` prints `OK`; on Windows, `Get-FileHash ANOMANDER_<version>_x64-setup.exe -Algorithm SHA256` in PowerShell prints the hash, which must be the one in the `.sha256` file (PowerShell writes it in capitals). As with a build of your own, stop a Docker install first: two daemons on one bot fail (DK-2 AC2).
+
+The builds are not signed by Apple or Microsoft (no paid certificate), so the system asks before it opens them the first time. The system's labels are given as on an English system, with the Spanish ones in parentheses:
+
+- **macOS.** Unzip it, move `ANOMANDER.app` to Applications and open it. macOS says it cannot verify it and does not open it: close the message. Then open System Settings (Ajustes del Sistema) → Privacy & Security (Privacidad y seguridad), scroll to "Security" ("Seguridad"), press "Open Anyway" ("Abrir igualmente") beside the line about ANOMANDER, and confirm with your password. From then on it opens as any app.
+- **Windows.** Run the installer. SmartScreen says it protected your PC: choose "More info" ("Más información") → "Run anyway" ("Ejecutar de todas formas").
+
+Then set it up as in [Run the Mac app](#run-the-mac-app), step 4 (and step 5 on a Mac).
+
+Updating: quit ANOMANDER, then replace the app in Applications with the new one, or run the new installer. Your data, setup and secrets stay. On the Mac, each version has a new ad hoc signature, so macOS asks again for your login keychain password the first time the new version reads each stored secret; "Always Allow" ("Permitir siempre") stops it asking until the next update. It may also ask again for Screen Recording and Accessibility: if a look at the screen or a task on the computer says it lacks the permission while its switch is on, turn the switch off and on again in System Settings (Ajustes del Sistema) → Privacy & Security (Privacidad y seguridad).
+
+**Language and currency.** The app speaks English, or Spanish on a computer whose language is Spanish. On Windows there is no look at the screen or task on the computer yet. Telegram replies follow `ANOMANDER_LOCALE` (`es` by default for Docker, `en` for English; the app sets it from the system's language), see PRD §12. Amounts are in `ANOMANDER_CURRENCY` (`EUR` by default); stored expenses keep their own currency.
 
 ## What works today
 
@@ -135,13 +170,14 @@ Design order, never reversed:
 flowchart LR
     subgraph doors["Front doors"]
         TG["Telegram bot<br/>apps/telegram"]
-        DESK["Desktop app<br/>apps/desktop"]
+        DESK["Desktop app<br/>Tauri, Rust and React<br/>apps/desktop"]
     end
 
     subgraph daemon["packages/daemon"]
         CYCLE["Matter cycle<br/>(expenses)"]
-        SCHED["Scheduler<br/>(weekly summary)"]
+        SCHED["Scheduler<br/>(reminders, summaries, retention)"]
         PROC["Processor<br/>(pi-ai)"]
+        API["Read API<br/>(off by default)"]
     end
 
     subgraph core["packages/core"]
@@ -152,10 +188,13 @@ flowchart LR
 
     DB[("SQLite ledger")]
     MODELS["Models<br/>API, subscription or local"]
-    DASH["App-of-apps<br/>supermarket dashboard"]
+    MCP["MCP servers<br/>Notion, Linear, your own"]
+    SCREEN["Your screen and apps<br/>(macOS)"]
+    OTHER["Your other apps"]
 
     TG <-->|messages and buttons| CYCLE
-    DESK <-->|local channel| CYCLE
+    DESK <-->|local channel<br/>packages/protocol| CYCLE
+    DESK -->|looks and steps, after Allow| SCREEN
     SCHED --> CYCLE
     CYCLE -->|context| PROC
     PROC <--> MODELS
@@ -164,11 +203,13 @@ flowchart LR
     CYCLE --> AUTH
     CONS --> TRUTH
     AUTH --> TRUTH
+    CYCLE <-->|tool calls, after Allow| MCP
     CYCLE -->|writes what core authorized| DB
-    DASH -->|reads the view| DB
+    OTHER -->|token, GET only| API
+    API -->|reads the views| DB
 ```
 
-The front doors only send messages and show answers. The processor never writes: it returns inferences and proposals. `packages/core` checks consistency and authority as pure functions, and only the daemon's deterministic code writes to the ledger what those checks allowed. The dashboard reads a view and never touches the tables.
+The front doors only send messages and show answers. The processor never writes: it returns inferences and proposals. `packages/core` checks consistency and authority as pure functions, and only the daemon's deterministic code writes to the ledger what those checks allowed. Other apps read views through the read API and never touch the tables.
 
 ## Principles
 
@@ -184,7 +225,7 @@ The front doors only send messages and show answers. The processor never writes:
 ANOMANDER is an open-source project in a public repository, released under the [MIT License](LICENSE). That adds four rules to the design:
 
 1. **One principal per installation.** Anyone can deploy their own ANOMANDER; it is not a multi-user service.
-2. **Nothing personal in the repository.** Expenses, categories, policies, permissions and the conversation live in the local database; tokens and keys live in a `.env` file that is never committed.
+2. **Nothing personal in the repository.** Expenses, categories, policies, permissions and the conversation live in the local database; tokens and keys live in the system's secret store (the macOS Keychain or the Windows Credential Manager), or for Docker in a `.env` file that is never committed.
 3. **Providers are chosen at install time.** Whoever runs it picks their model (API, subscription or local) and their front door; the core assumes none.
 4. **The ontology is public.** These documents are the specification: every contribution must respect it, and any app can be built on top of it.
 
@@ -254,39 +295,6 @@ Good to know:
 | You changed `.env` | `docker compose up -d --force-recreate`; a plain `restart` does not reread it. |
 | Something does not answer | `docker compose logs --tail 30 daemon`. Logs never contain your messages, tokens or keys. |
 | You want to look at your data | The database lives in the Docker volume `anomander-data`. Copy it into the git-ignored `data/` folder with `docker compose cp daemon:/app/data/anomander.db ./data/anomander-copy.db`, so the copy can never be committed. |
-
-## Download
-
-Each release on [GitHub Releases](https://github.com/Sitray/anomander/releases) has the app with everything it needs, the daemon and the Node that runs it included: no checkout, Node or pnpm on your computer.
-
-| File | For |
-| --- | --- |
-| `ANOMANDER-<version>-macos-arm64.zip` | A Mac with Apple silicon (M1 or later) |
-| `ANOMANDER_<version>_x64-setup.exe` | Windows 10 or 11, 64-bit |
-
-There is no download for an Intel Mac or for Linux: on an Intel Mac, build the app from source ([Run the Mac app](#run-the-mac-app)); on Linux, run ANOMANDER with Docker ([Getting started](#getting-started)).
-
-Each file has a `.sha256` beside it to check the download: on the Mac, `shasum -a 256 -c ANOMANDER-<version>-macos-arm64.zip.sha256` prints `OK`; on Windows, `Get-FileHash ANOMANDER_<version>_x64-setup.exe -Algorithm SHA256` in PowerShell prints the hash, which must be the one in the `.sha256` file (PowerShell writes it in capitals). As with a build of your own, stop a Docker install first: two daemons on one bot fail (DK-2 AC2).
-
-The builds are not signed by Apple or Microsoft (no paid certificate), so the system asks before it opens them the first time. The system's labels are given as on an English system, with the Spanish ones in parentheses:
-
-- **macOS.** Unzip it, move `ANOMANDER.app` to Applications and open it. macOS says it cannot verify it and does not open it: close the message. Then open System Settings (Ajustes del Sistema) → Privacy & Security (Privacidad y seguridad), scroll to "Security" ("Seguridad"), press "Open Anyway" ("Abrir igualmente") beside the line about ANOMANDER, and confirm with your password. From then on it opens as any app.
-- **Windows.** Run the installer. SmartScreen says it protected your PC: choose "More info" ("Más información") → "Run anyway" ("Ejecutar de todas formas").
-
-Then set it up as in [Run the Mac app](#run-the-mac-app), step 4 (and step 5 on a Mac).
-
-Updating: quit ANOMANDER, then replace the app in Applications with the new one, or run the new installer. Your data, setup and secrets stay. On the Mac, each version has a new ad hoc signature, so macOS asks again for your login keychain password the first time the new version reads each stored secret; "Always Allow" ("Permitir siempre") stops it asking until the next update. It may also ask again for Screen Recording and Accessibility: if a look at the screen or a task on the computer says it lacks the permission while its switch is on, turn the switch off and on again in System Settings (Ajustes del Sistema) → Privacy & Security (Privacidad y seguridad).
-
-### Cutting a release
-
-For the maintainer. The Mac app is built on a Mac with Apple silicon, the Windows installer by GitHub Actions (`.github/workflows/release.yml`), and both go to the same draft release.
-
-1. **Version.** Set the new version in `apps/desktop/src-tauri/tauri.conf.json` (the version the app and the file names show), `apps/desktop/package.json` and `apps/desktop/src-tauri/Cargo.toml` (and `Cargo.lock`, which `cargo check` updates), move the CHANGELOG's "Unreleased" under `## [X.Y.Z] - <date>`, and merge to `main`. That section, with the list of builds and how to check them, is the release's notes (`scripts/release-notes.sh`): with no section, or an empty one, the release stops.
-2. **Tag.** `git tag -a vX.Y.Z -m vX.Y.Z` on that commit, then `git push origin vX.Y.Z`. The push starts the Release workflow, which creates the draft release, runs `pnpm test` and `cargo test` on Windows, and adds `ANOMANDER_X.Y.Z_x64-setup.exe` with its SHA-256 (about 30 minutes). If a test fails, the draft stays without the installer.
-3. **Mac.** `scripts/release.sh vX.Y.Z`, with `gh` logged in. It checks that the tag is on origin and matches the version and that the CHANGELOG has its section, builds from a clean worktree of the tag, signs the app ad hoc, and uploads `ANOMANDER-X.Y.Z-macos-arm64.zip` and its SHA-256 to the draft. `--dry-run` does everything but the upload; `--check` only checks the tag.
-4. **Publish.** When the draft has the four files, publish it: "Edit" → "Publish release" on GitHub, or `gh release edit vX.Y.Z --draft=false`.
-
-If the workflow cannot run, build the installer on a Windows PC from the tag with the workflow's steps (`pnpm install --frozen-lockfile`, `pnpm test`, `cargo test` in `apps/desktop/src-tauri`, `node scripts/stage-daemon.mjs win32-x64`, `pnpm --dir apps/desktop tauri build --ci --bundles nsis --config src-tauri/tauri.release.conf.json`) and add it with `gh release upload vX.Y.Z <installer> <installer>.sha256`.
 
 ## Run the Mac app
 
@@ -373,7 +381,8 @@ The documentation lives in `docs/`, beside each package's README:
 
 | File | Contents |
 | --- | --- |
-| `README.md` (this file) | Status, vision, scope, principles, open source and how to run it |
+| `README.md` (this file) | Status, how it's built, vision, principles, open source and how to run it |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to work on it, the checks, and how a release is cut |
 | [`PRD.md`](PRD.md) | Product requirements, ready to use with Gentle AI and its ODD workflow |
 | [`docs/ontology.md`](docs/ontology.md) | The classes, who owns each truth, provenance and lifecycle |
 | [`docs/authority.md`](docs/authority.md) | Authority levels, capabilities and operations |
@@ -382,7 +391,11 @@ The documentation lives in `docs/`, beside each package's README:
 | [`docs/stack.md`](docs/stack.md) | Stack, repository layout, tests, Docker and providers |
 | [`docs/decisions.md`](docs/decisions.md) | What is out of scope, the size of the ontology and the decisions taken |
 | [`docs/capabilities.md`](docs/capabilities.md) | How a capability is added, and what the Mac app can do on its own routes |
-| [`docs/desktop-prd.md`](docs/desktop-prd.md) | The Mac app (M6): requirements DK-1 to DK-25 |
+| [`docs/desktop-prd.md`](docs/desktop-prd.md) | The desktop app (M6): requirements DK-1 to DK-25 |
+| [`docs/windows-check.md`](docs/windows-check.md) | What to try by hand on Windows |
 | [`docs/read-access-prd.md`](docs/read-access-prd.md) | The read API for other applications (M5b) |
-| [`apps/desktop/README.md`](apps/desktop/README.md) | How the Mac app is built and what it guarantees |
+| [`apps/desktop/README.md`](apps/desktop/README.md) | How the desktop app is built and what it guarantees |
+| [`apps/telegram/README.md`](apps/telegram/README.md) | The Telegram bot and its fake API for tests |
+| [`packages/core/README.md`](packages/core/README.md) | Ontology, truth and authority as pure functions |
+| [`packages/protocol/README.md`](packages/protocol/README.md) | What the daemon and its front doors share |
 | [`packages/daemon/README.md`](packages/daemon/README.md) | How the daemon is built and configured |

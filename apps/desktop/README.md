@@ -68,7 +68,7 @@ they are set, else the daemon and Node the app carries, else the checkout's daem
 `scripts/release.sh vX.Y.Z` builds the Mac release from a clean worktree of the tag, signs it ad
 hoc from the inside out (the bundled `node` and every `.node` addon, then the app) and uploads it;
 `.github/workflows/release.yml` builds the Windows installer when the tag is pushed. The steps are
-in the root README, "Cutting a release".
+in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#cutting-a-release), "Cutting a release".
 
 ### The preview
 
