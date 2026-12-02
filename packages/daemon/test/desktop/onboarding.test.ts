@@ -323,6 +323,22 @@ describe('"Probar" (DK-23 AC4)', () => {
       expect(await probe(daemon)).toBe('vision_model_text_only');
     });
 
+    it('says so without waiting for a connection check that does not answer', async () => {
+      const daemon = await withPhotoModel(TEXT_ONLY, 'deepseek/deepseek-v4-pro', {
+        setupGaps: () => new Promise(() => {}),
+      });
+      expect(await probe(daemon)).toBe('vision_model_text_only');
+    }, 2_000);
+
+    it('says first that a saved model left the catalogue (DK-23 AC6)', async () => {
+      const daemon = await withPhotoModel(TEXT_ONLY, 'deepseek/deepseek-v4-pro', {
+        model: undefined,
+        modelGaps: [{ kind: 'model_unknown', variable: 'ANOMANDER_MODEL', model: 'google/gone' }],
+        setupGaps: () => new Promise(() => {}),
+      });
+      expect(await probe(daemon)).toBe('model_unknown');
+    }, 2_000);
+
     it('passes with a photo model that reads images', async () => {
       const complete = vi.fn(async () => answer({}));
       const daemon = await withPhotoModel(TEXT_MODEL, MODEL, { complete });
