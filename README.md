@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sitray/anomander/releases/download/v0.2.0/ANOMANDER-0.2.0-demo.mp4"><b>▶ Watch the 2-minute demo</b></a> (MP4, 30 MB)
+  <a href="https://github.com/Sitray/anomander/releases/download/v0.2.0/ANOMANDER-0.2.0-demo.mp4"><b>▶ Watch the 90-second demo</b></a> (MP4, 26 MB)
 </p>
 
 <p align="center">

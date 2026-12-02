@@ -382,9 +382,15 @@ const tell = async (eyebrow: string, first: string, second: string): Promise<voi
 
 const badge = $('#speed');
 
+/**
+ * The film's pace: every scene runs this much faster than its waits and tweens say, so the whole
+ * film keeps the rhythm of a feed. The badge counts only the fast-forwards on top of it.
+ */
+const PACE = 1.35;
+
 /** How fast the film runs: `record.mjs` moves the clock on that much a frame, and the badge says so. */
 const speed = (times: number): void => {
-  window.__demoSpeed = times;
+  window.__demoSpeed = times * PACE;
   if (times !== 1) $('#speed b').textContent = `${times}×`;
   badge.dataset.on = String(times !== 1);
 };
@@ -610,100 +616,22 @@ const backToChat = async (): Promise<void> => {
 };
 
 const film = async (): Promise<void> => {
-  // The film opens on the hook; the mark waits for the end card.
-  $('#title-card').hidden = true;
+  const titleCard = $('#title-card');
   const endCard = $('#end-card');
-
-  // 1. The hook, first (a demo shows its strongest moment in its first seconds): a task on the
-  // computer. The chat gets out of the way, the menu bar says the work goes on, the step of care
-  // waits, the notch says when it is finished and the chat keeps every step.
-  scene('computer');
-  mail.hidden = false;
-  mail.dataset.front = 'false';
-  frameShot(DESK);
-  placeApp(TASK_AT, 0.965, 0);
-  placePointer({ x: 1180, y: 640 });
-  cursor.hidden = false;
-  void tell('Computer control', 'It uses your Mac', 'for you.');
-  await showApp();
-  await wait(300);
-  await say(SAID.computer);
-  // The app goes away and the routine steps run; it comes back with the step of care.
-  await until(() => !appInFront, 'the app to get out of the way');
-  void tell('Computer control', 'It moves the pointer', 'and types, like you.');
-  speed(2);
-  const desk = boxOnScreen(mail);
-  const onMail: Shot = {
-    fx: desk.x + desk.width / 2,
-    fy: desk.y + desk.height / 2,
-    zoom: 1.75,
-    vx: 1130,
-    vy: VIEW.height / 2 - 30,
-  };
-  void moveCamera(onMail, 1100);
-  await wait(1500);
-
-  // While the chat is away, only the menu bar shows the work (`tray.rs`): its mark becomes a wave.
-  scene('background');
   speed(1);
-  if (tray.dataset.working !== 'true') throw new Error('the menu bar does not show the work');
-  void tell('In the background', 'The menu bar shows', 'it’s working.');
-  await moveCamera(TRAY(), 800);
-  await wait(1900);
-  void tell('Computer control', 'It moves the pointer', 'and types, like you.');
-  speed(2);
-  void moveCamera(onMail, 800);
-  const care = await until(
-    () => appInFront && lastChoice(strings.chat.computerAllow),
-    'the step of care',
-  );
-  speed(1);
-  await wait(400);
-  void tell('Careful steps', 'Before it sends,', 'it asks.');
-  await moveCamera(
-    {
-      fx: appAt.x + APP.width / 2,
-      // Low enough for the mail app to end above the caption card.
-      fy: Math.max(boxInApp(care).y - 150, 430),
-      zoom: 1.9,
-      vx: 1250,
-      vy: VIEW.height / 2,
-    },
-    1000,
-  );
-  await wait(1200);
-  await clickInApp(care, 240);
-  await wait(250);
-  let dropped = false;
-  onAnnounce = () => {
-    dropped = true;
-  };
-  await moveCamera(DESK, 900);
 
-  // The notch: "Finished". The camera is there when the pill drops.
-  await until(() => mailState === 3, 'the message to be sent');
-  await wait(500);
-  scene('notch');
-  void tell('Done', 'When it’s finished,', 'it tells you.');
-  await moveCamera(NOTCH, 950);
-  await until(() => dropped, 'the end of the task');
-  await wait(1900);
-
-  // The chat kept every step it took: the routine ones, the one it asked, and the end.
-  scene('steps');
-  void tell('Step by step', 'Every step it took,', 'there in the chat.');
-  await until(() => appInFront, 'the chat after the task');
-  const last = botMessages().at(-1) as HTMLElement;
-  await moveCamera(closeUp(down(last) - 170, 1.6), 1000);
-  await wait(2600);
-
-  // Back to the chat alone, for everything else.
-  await hideApp();
-  await tween(450, (t) => {
-    mail.style.opacity = String(1 - t);
-  });
-  mail.hidden = true;
+  // 1. The mark, on the bare wallpaper.
+  scene('title');
   placeApp(CHAT_AT, 0.965, 0);
+  // A little lower than the window's middle, so the menu bar stays out of the first shot.
+  frameShot({ ...whole(1.4), fy: CHAT_AT.y + 330 });
+  placePointer({ x: 640, y: 520 });
+  await wait(250);
+  titleCard.dataset.in = 'true';
+  await wait(2000);
+  titleCard.dataset.in = 'false';
+  await wait(500);
+  titleCard.hidden = true;
 
   // 2. The chat: an expense, as it comes.
   scene('chat');
@@ -920,21 +848,100 @@ const film = async (): Promise<void> => {
     throw new Error('the answer of the read-only tool is not on screen');
   }
 
-  // 10. Behind the chat's back: the principal asks and goes back to the mail; the answer comes as a
-  // notification, and the notch says it is over.
-  scene('notify');
-  void tell('Notifications', 'Ask, and get on', 'with your work.');
+  // 10. A task on the computer, asked in plain words: the chat gets out of the way, the menu bar
+  // says the work goes on, the step of care waits, the notch says when it is finished and the chat
+  // keeps every step.
+  scene('computer');
+  void tell('Computer control', 'Ask in plain words.', 'It does the work.');
   await hideApp();
   mail.style.opacity = '0';
   mail.hidden = false;
   mail.dataset.front = 'false';
-  void tween(600, (t) => {
+  void tween(700, (t) => {
     mail.style.opacity = String(t);
   });
-  await moveCamera(DESK, 900);
+  await moveCamera(DESK, 1000);
   placeApp(TASK_AT, 0.965, 0);
   await showApp();
-  await wait(200);
+  // Close on the chat, so the request reads before it happens.
+  const asking = await until(() => inApp('.composer'), 'the composer');
+  await moveCamera(closeUp(down(asking) - 130, 2.3), 900);
+  await say(SAID.computer);
+  void tell('Computer control', 'It uses your Mac', 'for you.');
+  void moveCamera(DESK, 1000);
+  // The app goes away and the routine steps run; it comes back with the step of care.
+  await until(() => !appInFront, 'the app to get out of the way');
+  speed(2);
+  const desk = boxOnScreen(mail);
+  const onMail: Shot = {
+    fx: desk.x + desk.width / 2,
+    fy: desk.y + desk.height / 2,
+    zoom: 1.75,
+    vx: 1130,
+    vy: VIEW.height / 2 - 30,
+  };
+  void moveCamera(onMail, 1100);
+  await wait(1500);
+
+  // While the chat is away, only the menu bar shows the work (`tray.rs`): its mark becomes a wave.
+  scene('background');
+  speed(1);
+  if (tray.dataset.working !== 'true') throw new Error('the menu bar does not show the work');
+  void tell('In the background', 'The menu bar shows', 'it’s working.');
+  await moveCamera(TRAY(), 800);
+  await wait(1900);
+  void tell('Computer control', 'It moves the pointer', 'and types, like you.');
+  speed(2);
+  void moveCamera(onMail, 800);
+  const care = await until(
+    () => appInFront && lastChoice(strings.chat.computerAllow),
+    'the step of care',
+  );
+  speed(1);
+  await wait(400);
+  void tell('Careful steps', 'Before it sends,', 'it asks.');
+  await moveCamera(
+    {
+      fx: appAt.x + APP.width / 2,
+      // Low enough for the mail app to end above the caption card.
+      fy: Math.max(boxInApp(care).y - 150, 430),
+      zoom: 1.9,
+      vx: 1250,
+      vy: VIEW.height / 2,
+    },
+    1000,
+  );
+  await wait(1200);
+  await clickInApp(care, 240);
+  await wait(250);
+  let dropped = false;
+  onAnnounce = () => {
+    dropped = true;
+  };
+  await moveCamera(DESK, 900);
+
+  // The notch: "Finished". The camera is there when the pill drops.
+  await until(() => mailState === 3, 'the message to be sent');
+  await wait(500);
+  scene('notch');
+  void tell('Done', 'When it’s finished,', 'it tells you.');
+  await moveCamera(NOTCH, 950);
+  await until(() => dropped, 'the end of the task');
+  await wait(1900);
+
+  // The chat kept every step it took: the routine ones, the one it asked, and the end.
+  scene('steps');
+  void tell('Step by step', 'Every step it took,', 'there in the chat.');
+  await until(() => appInFront, 'the chat after the task');
+  const last = botMessages().at(-1) as HTMLElement;
+  await moveCamera(closeUp(down(last) - 170, 1.6), 1000);
+  await wait(2600);
+
+  // 11. Behind the chat's back: the principal asks and goes back to the mail; the answer comes as a
+  // notification, and the notch says it is over.
+  scene('notify');
+  void tell('Notifications', 'Ask, and get on', 'with your work.');
+  await moveCamera(DESK, 900);
   answers = botMessages().length;
   await say(SAID.spending);
   await wait(450);
@@ -950,7 +957,7 @@ const film = async (): Promise<void> => {
   void tell('Notifications', 'The answer', 'comes to you.');
   await wait(2700);
 
-  // 11. The bare wallpaper again, the mark and one line.
+  // 12. The bare wallpaper again, the mark and one line.
   scene('end');
   beat.dataset.on = 'false';
   cameraElement.dataset.off = 'true';
