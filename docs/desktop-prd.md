@@ -37,7 +37,7 @@ and keep its secrets in the operating system instead of a text file.
   are macOS-only for now, and the app says so (DK-20 AC2).
 - Automatic updates, code signing and notarization. Each `vX.Y.Z` tag has unsigned downloads on
   GitHub Releases, the Mac app signed ad hoc and the Windows installer unsigned, each carrying the
-  daemon and its Node (B11, README "Download"); the principal opens them past Gatekeeper or
+  daemon and its Node (README "Download"); the principal opens them past Gatekeeper or
   SmartScreen the first time and installs updates by hand.
 - Running ANOMANDER while the app is closed. That is what Docker is for (decision 2).
 
@@ -98,14 +98,14 @@ and keep its secrets in the operating system instead of a text file.
     the next text sent in the app's chat goes to it, as in Telegram (R-17 AC7): it is answered
     `done` with `taken: 'login'` and is never stored, logged, a recent turn or sent to the model.
     As the bot deletes it in Telegram, the chat then shows "Código de acceso (oculto)" in its
-    place and keeps none of its words, in the window or anywhere a reload reads (B55). Only that
+    place and keeps none of its words, in the window or anywhere a reload reads. Only that
     signal, set by the daemon when a login took the text, masks it; any other `done` leaves the
-    text as typed (B81).
+    text as typed.
     While a login waits, the daemon also tells the app's open windows (`login_waiting`), and one
     that connects meanwhile; it says so again when the login stops waiting. A text the chat sent
     while a login waited, whose answer never came (the connection was lost first, so it cannot
     know whether the login took it), is masked the same way, still marked as not known to have
-    arrived and with no resend; a text sent while no login waited stays as typed (B81, decided
+    arrived and with no resend; a text sent while no login waited stays as typed (decided
     in the unit as the safest reading: the window cannot know the login took it, and a text
     sent then is the one a waiting login takes). What the window knew of a waiting login ends
     with its connection.
@@ -128,7 +128,7 @@ and keep its secrets in the operating system instead of a text file.
     the principal asks: launched with `ANOMANDER_IMPORT_ENV=<path>`, it stores that file's bot
     token and provider keys in the Keychain and its chat ID, models, `TZ` and
     `ANOMANDER_CURRENCY` in its settings (DK-25); a file without `TZ` or `ANOMANDER_CURRENCY`
-    keeps the zone and currency chosen before (B78).
+    keeps the zone and currency chosen before.
   - AC4: Telegram is optional (asked for launch, engineering audit Medium 9). The setup screen
     shows it as "Telegram (opcional)"; saving with both of its fields empty starts ANOMANDER with
     the app's chat as its only front door (no bot token or chat ID reaches the daemon), and half
@@ -470,11 +470,11 @@ and keep its secrets in the operating system instead of a text file.
     kept when it was asked, checkpoints the WAL as a forget does (R-23 AC7), empties the recent
     turns and the stored conversation (DK-16 AC5) and replies "Hecho, he borrado mi historial.";
     `No` erases nothing and replies "Vale, no borro nada.", or PRD S-201 when a `Sí` to that
-    same question failed after it had erased those actions (B55): the actions go first, then the
+    same question failed after it had erased those actions: the actions go first, then the
     conversation, so a failure between them is seen; that `Sí` marks its proposal `erased` in
-    the transaction that erases the actions, as R-23 AC6 does (B83). An action erased from
+    the transaction that erases the actions, as R-23 AC6 does. An action erased from
     "Memoria" (DK-18 AC5) between the question and `No`, with no `Sí` pressed or after a `Sí`
-    that failed before it erased any, gets "Vale, no borro nada." (B81, B83). One action at a time can also be
+    that failed before it erased any, gets "Vale, no borro nada.". One action at a time can also be
     erased from the app's "Memoria" (DK-18 AC5).
   - AC5: the history is local: it lives only in the app's database (DK-8), is never logged (a
     failure to keep an action is logged without its words) and never leaves the machine except
@@ -544,9 +544,9 @@ and keep its secrets in the operating system instead of a text file.
     `done`, and the chat empties. The erase waits for a turn of either door that runs, so
     nothing of that turn is kept after it; nor is the answer of a task with connections asked in
     Telegram, kept once delivered after its turn, when an erase of the conversation came between
-    its turn and its delivery (B81): "Borrar conversación" or a confirmed forget, or a replaced or
+    its turn and its delivery: "Borrar conversación" or a confirmed forget, or a replaced or
     forgotten memory that took a turn with it. When it was not erased the chat keeps its messages and says so;
-    when the connection was lost first, or no answer came within 2 minutes (B55), it says it
+    when the connection was lost first, or no answer came within 2 minutes, it says it
     cannot know. It cannot be pressed while the
     connection is not open, while an answer is owed, or while a task runs or waits for
     "Permitir".
@@ -573,7 +573,7 @@ and keep its secrets in the operating system instead of a text file.
   - AC7: the conversation is local: it lives only in the app's database, is never logged, and
     leaves the machine only in the recent turns the text interpreter receives (R-16 AC3). The
     window keeps it in memory only, never in storage.
-- DK-17 Expenses in the window (backlog B21, asked by the principal on 2026-11-24: "empieza con
+- DK-17 Expenses in the window (asked by the principal on 2026-11-24: "empieza con
   el punto 1 entero"; "Expenses are not visible in the window: a read-only "Gastos" screen over
   the `gastos` and `pendientes_de_confirmar` views, with the epistemic mode and a way to
   correct."). Until now the only way to see them was Telegram or `/exportar`.
@@ -602,10 +602,10 @@ and keep its secrets in the operating system instead of a text file.
     "ANOMANDER no está en marcha. Arráncalo para ver tus gastos." and asks nothing; a request
     lost with its connection is asked again once it reopens, since it only reads. The rows are
     never logged, by the daemon or the window.
-  - AC6: each row has "Corregir" and "Deshacer", the buttons B20 puts under a typed expense's
+  - AC6: each row has "Corregir" and "Deshacer", the buttons under a typed expense's
     reply (PRD R-7 AC4 to AC8), for any current expense shown, typed or a registered receipt, of
     any age: one older than the 7 days the question under its reply lasts (R-19 AC2) is corrected
-    or undone from its row as well (backlog B63, an assumption the PRD now states). The
+    or undone from its row as well (an assumption the PRD now states). The
     window sends `correct_expense` or `undo_expense` with the expense's id; the daemon presses that
     expense's own `amend_expense` button as a press in the app's chat: in the chat's turn of either
     door that runs, kept in the stored conversation as `[botón: Corregir]` or `[botón: Deshacer]`
@@ -613,7 +613,7 @@ and keep its secrets in the operating system instead of a text file.
     asks first in the window, "¿Lo deshago? Lo quito de tus gastos.", with "Sí, deshacer" and "No
     deshacer" ("No deshacer" sends nothing); then the expense is `refuted` as R-7 AC5 says and the
     reply is S-100 or S-101. "Corregir" replies S-7 and the decision waits for text (R-7 AC6): the
-    reply says so with `awaitsText` (backlog B63; the window never compares its words), the
+    reply says so with `awaitsText` (the window never compares its words), the
     window goes back to the chat, which shows the question, and the next text is the correction,
     a `declared` assertion that supersedes the old one. An expense no longer current gets S-19
     and nothing changes; when the daemon fails, S-22. After either press the window says the
@@ -625,17 +625,17 @@ and keep its secrets in the operating system instead of a text file.
     receipt's own "Corregir" and "Descartar" (R-6) belong to it only while it is pending. That
     question is shown in no message, so when "Corregir" left it waiting 15 minutes without text it
     is closed (`expired`, its proposal `rejected`) instead of going back to `open` (PRD R-17 AC6),
-    and the row's next press asks a new one (backlog B63). A
+    and the row's next press asks a new one. A
     correction of a registered receipt refutes the `confirmed` assertions of "Apuntar" whose
     inference it refuted, so only the new declaration is current. A receipt registered without
     asking, "Deducido y comprobado" (`corroborated`), is "Lo confirmaste" (`confirmed`) once
     corrected, and "Deducido y comprobado" again when that correction is undone (PRD R-7 AC6,
-    AC9; backlog B63). The "Deshacer" under a
+    AC9). The "Deshacer" under a
     correction's reply (PRD R-7 AC9) puts values back, so a row never presses it: a row's
     "Deshacer" still takes the expense out, and closes that button too.
   - AC7: it is a table with its headers, read and moved through by keyboard; Escape or "Volver
     al chat" goes back to the chat.
-- DK-18 Memories and history in the window (backlog B32, 2026-11-24: "Memories and history
+- DK-18 Memories and history in the window (2026-11-24: "Memories and history
   visible, with "me lo dijiste / lo deduje" and "olvidar" per item (principles 2 and 5).").
   - AC1: the app has a "Memoria" screen, opened from the status bar like "Conexiones", with two
     sections. "Lo que sé de ti" lists every current memory (R-23 AC5), in the order it was
@@ -671,7 +671,7 @@ and keep its secrets in the operating system instead of a text file.
     turns that mention it, never unrelated ones). A memory replaced by a new fact (R-23 AC3) keeps
     its whole-word rule. A memory no longer current is left alone and nothing else is erased.
     A chat question to forget that memory still open then gets S-31 on `No`, never S-200: no `Sí`
-    to it ran (B81).
+    to it ran.
   - AC5: "Sí, olvidar" on an action sends `forget_action` with its id: the daemon erases that
     one row of `action_history` for real and, by the same decision, its own turn: the line it was
     stored as (`[captura de pantalla] …`, `[control del ordenador] …` or `[conexiones] …`) and its
@@ -687,21 +687,21 @@ and keep its secrets in the operating system instead of a text file.
     does (DK-16 AC4), and are answered `done`; the window then reads both lists again and the
     chat asks for the stored conversation again, as after a forget confirmed in the chat. When it
     was not forgotten (the reply S-22) the item stays and the screen says so; when the connection
-    was lost first, or no answer came within 2 minutes, as `clear_history` (B80), that it cannot
+    was lost first, or no answer came within 2 minutes, as `clear_history`, that it cannot
     know.
-- DK-20 Shortcuts and Windows wording (backlog B27, B28, 2026-11-25).
-  - AC1 (B28): the shell tells every webview its platform before any script runs
+- DK-20 Shortcuts and Windows wording (2026-11-25).
+  - AC1: the shell tells every webview its platform before any script runs
     (`window.__ANOMANDER_PLATFORM__`, `macos` or `windows`, a fixed literal, as the language is).
     On Windows the window never names macOS, the Keychain, "este Mac" or System Settings, in
     either language: "este equipo" / "this computer", "el Administrador de credenciales de
     Windows" / "the Windows Credential Manager". On macOS every text reads as before.
-  - AC2 (B28): on Windows a look at the screen (DK-9) and a task on the computer (DK-10) are not
+  - AC2: on Windows a look at the screen (DK-9) and a task on the computer (DK-10) are not
     offered: the daemon on Windows routes the app's messages as Telegram's, connections only
     (DK-13 AC1), and answers a look or a task with "Eso todavía no puedo hacerlo en Windows." /
     "I can't do that on Windows yet." (Telegram too). Should the window still be asked for one,
     the shell refuses it and the window says "Todavía no puedo ver tu pantalla en Windows." or
     "Todavía no puedo usar tu ordenador en Windows." instead of the macOS permission message.
-  - AC3 (B27): Cmd+Shift+Space on macOS, Ctrl+Shift+Space on Windows, from any app, brings the
+  - AC3: Cmd+Shift+Space on macOS, Ctrl+Shift+Space on Windows, from any app, brings the
     chat to the front (as "Abrir chat" does, so it shows the stored conversation again); pressed
     while the chat is in front, it hides it. The shell registers it with
     `tauri-plugin-global-shortcut`; no window is granted the plugin's commands, so no page can
@@ -709,9 +709,9 @@ and keep its secrets in the operating system instead of a text file.
     and the log says "the chat hotkey could not be registered", with nothing of the principal's.
     Not configurable yet. Known limit: on Windows it takes Ctrl+Shift+Space from every app while
     ANOMANDER runs (in Word, a non-breaking space).
-  - AC4 (B27): in the window, Cmd+, (Ctrl+, on Windows) opens the setup, and closes it back to the
+  - AC4: in the window, Cmd+, (Ctrl+, on Windows) opens the setup, and closes it back to the
     chat when it is open, as the status area's button.
-- DK-23 Onboarding without developer knowledge (backlog B22, 2026-11-25: "Provider/model picker
+- DK-23 Onboarding without developer knowledge (2026-11-25: "Provider/model picker
   with suggestions, a "Probar" button, models first, an app-specific guide").
   - AC1: the setup screen asks for the models first and for "Telegram (opcional)" last; the web
     search and the other keys go between them. What DK-5 AC4 says about Telegram holds.
@@ -722,8 +722,9 @@ and keep its secrets in the operating system instead of a text file.
     suggestion, keeping a photo model the principal typed. "Otro modelo…" keeps the free
     `provider/model` field, still checked only by shape; a model typed with a listed provider
     selects it. Chosen after a listed provider, "Otro modelo…" empties "Modelo" (and "Modelo para
-    fotos" when it only followed the suggestion), so the picker stays on it (B64). "Modelo para fotos" left empty is saved as the model only when that is a suggested
-    one, known to read photos; otherwise the screen asks for it ("Falta el modelo para fotos:
+    fotos" when it only followed the suggestion), so the picker stays on it. "Modelo para fotos"
+    left empty is saved as the model only when that is a suggested one, known to read photos;
+    otherwise the screen asks for it ("Falta el modelo para fotos:
     escribe uno que lea imágenes, o elige un proveedor de la lista."), so the daemon never starts
     with half of R-28 AC2's pair nor reads receipts with a model that cannot see them.
   - AC3: the key of the chosen provider is asked beside the model and named by whose it is,
@@ -779,7 +780,7 @@ and keep its secrets in the operating system instead of a text file.
       and still offers "Detener ANOMANDER". "Probar" answers "ANOMANDER no conoce ese modelo.
       Elige otro." (AC4) with no call.
 
-- DK-24 "Permitir siempre" on a connection (backlog B24, 2026-11-25: "Connections ask "Permitir"
+- DK-24 "Permitir siempre" on a connection (2026-11-25: "Connections ask "Permitir"
   even to read (presets saved with `readOnly: []`, `ConnectionsScreen.tsx:597`) and show raw JSON
   (`protocol/strings.ts:240-241`). "Permitir siempre esta herramienta" granted by the user and
   revocable, plus a readable line above the JSON."). It refines DK-11 AC3; AC4 and T17 still hold.
@@ -811,17 +812,16 @@ and keep its secrets in the operating system instead of a text file.
     the local channel with `connection_grants` and `revoke_connection_grant`, on a connection of its
     own, as "Memoria" does (DK-18 AC2). A list that cannot be read says S-185; a "Quitar" not done
     says S-186, and one whose connection was lost first, or with no answer within 2 minutes as "Sí,
-    borrar" (B84), S-187. At its start the daemon revokes
+    borrar", S-187. At its start the daemon revokes
     every grant of a server that is no longer in `mcp.json`, was renamed, or whose command or URL
     changed, so removing a server removes its grants and adding it again does not bring them back;
-    no `mcp.json` is no server, so it revokes them all, and a file it cannot read revokes none
-    (B67).
+    no `mcp.json` is no server, so it revokes them all, and a file it cannot read revokes none.
   - AC4: the question says the call in one plain line above the exact JSON (S-181, S-182): each
     argument by its name, a text inside «», anything else as compact JSON, each value cut at 60
     characters and the line cut between arguments at 200 with "…", what cannot be seen written as
     its code (DK-11 AC3). So that a value cannot fake another argument, the «» inside a name or a
     value and the commas and spaces of a name are written as their code too (a name ends at its
-    first space, B65), and a backslash is doubled, so
+    first space), and a backslash is doubled, so
     a code typed in a value never reads as one written by code. The JSON stays exact and below it.
   - AC5: only the principal's press on "Permitir siempre" under the call that waits grants, and
     the grant is stored only once that call is found waiting, before it is made; the
@@ -831,7 +831,7 @@ and keep its secrets in the operating system instead of a text file.
   - Assumption: the readable line keeps ANOMANDER's first person ("Quiero usar…"), as every other
     question of the daemon does.
 
-- DK-21 Usage frictions (backlog B30 and B31, 2026-11-25: "The daily AI limit (200 by default,
+- DK-21 Usage frictions (2026-11-25: "The daily AI limit (200 by default,
   `daemon/src/config.ts:121-125`) is invisible until it is hit. Show today's use and let it be
   changed."; "Small frictions: "Adjuntar fotos" accepts any file (PDF sent whole, then refused);
   ledger import path typed by hand though drop works; jargon in Spanish ("ledger", "servidores
@@ -866,9 +866,9 @@ and keep its secrets in the operating system instead of a text file.
     SQLite files (`.db`, `.sqlite`, `.sqlite3`), fills in the path chosen. Nothing chosen keeps
     what was typed.
 
-- DK-22 Notifications in the app (backlog B14, 2026-11-25: "Reminders and summaries do not reach
+- DK-22 Notifications in the app (2026-11-25: "Reminders and summaries do not reach
   an app-only user (no Telegram): the local channel only answers. Use
-  `tauri-plugin-notification`."; B29: "Notifications show up to 180 characters of the reply
+  `tauri-plugin-notification`."; then: "Notifications show up to 180 characters of the reply
   (`src-tauri/src/lib.rs:357-368`, `notification.rs:5`), amounts and memories on a locked
   screen. A "show content / notify only" switch.").
   - AC1: whatever the daemon sends unasked through `notify` (a reminder, the morning digest, the
@@ -901,7 +901,7 @@ and keep its secrets in the operating system instead of a text file.
     `set_notifications`, apart from "Guardar", and starts nothing again; when it cannot be
     saved the screen says so and the choice in force stays.
 
-- DK-19 The chat says what it does (backlog B23, B25, B26 and B27's "Esc to stop a task", asked
+- DK-19 The chat says what it does ("Esc to stop a task", asked
   by the principal on 2026-11-25: "si, intenta hacer el 1 y 2 en paralelo si puedes").
   - AC1: the empty chat, while there is a channel, says what ANOMANDER does ("¿En qué te echo una
     mano?": expenses, reminders, the screen, connections) and offers five examples: "¿Cuánto llevo
@@ -918,7 +918,7 @@ and keep its secrets in the operating system instead of a text file.
     (`javascript:`, `file:`) or a relative address stays text, and a link button with one is named
     as before ("solo se puede abrir desde Telegram"). Only the chat window may call `open_link`.
     When the shell refuses or cannot open the address, the composer's notice says "No he podido
-    abrir el enlace en el navegador." (B86) until a link opens. Telegram is unchanged but for the prompt.
+    abrir el enlace en el navegador." until a link opens. Telegram is unchanged but for the prompt.
   - AC3: while an answer is owed the chat says what ANOMANDER is doing, in a live region that is
     always in the page, so each phase is announced: "ANOMANDER está pensando…" for a text or a
     step, "Leyendo el ticket…" for a receipt, "Mirando tu pantalla…" for a look. While a task with
@@ -940,7 +940,7 @@ and keep its secrets in the operating system instead of a text file.
   - AC5: Esc does what "Detener tarea" does while a task on the computer runs, and otherwise what
     "Detener" does, only while the chat is the screen shown and an input method is not composing.
 
-- DK-25 Time zone and currency (backlog B15, decided 2026-11-25: "Al configurar se toman la zona
+- DK-25 Time zone and currency (decided 2026-11-25: "Al configurar se toman la zona
   horaria y la moneda del sistema operativo, y se pueden cambiar en Configuración. Una sola
   moneda por usuario, sin conversión. Los gastos que ya están guardados siguen en EUR.").
   - AC1: the daemon reads the principal's currency in `ANOMANDER_CURRENCY` (ISO 4217, any case),
@@ -953,11 +953,11 @@ and keep its secrets in the operating system instead of a text file.
   - AC3: every amount said about an expense (S-1 to S-8, S-100 to S-102, the receipt questions,
     the Gastos screen) is in its own currency, in the language's format: `12,30 €`, `12,30 US$`;
     `€12.30`, `US$12.30` in English. One formatter in `packages/protocol` says them all. A code
-    the window's `Intl` does not know is still shown, with the code (`12,30 XYZ`) (B78).
+    the window's `Intl` does not know is still shown, with the code (`12,30 XYZ`).
   - AC4: a sum never adds two currencies. When the expenses of a total or of a `{desglose}` line
     (S-9, S-90, S-91, the Gastos screen's total and pending) hold more than one currency, it is
     said per currency, the principal's first and then by code: `45,20 € y 12,00 US$`. The window
-    takes the principal's from the setup, as the daemon does (B74). With one currency every
+    takes the principal's from the setup, as the daemon does. With one currency every
     figure reads as before.
   - AC5: the first setup proposes the system's time zone and the currency of the system's region
     (`EUR` when the region has none the app knows); "Configuración" lets the principal change
@@ -977,7 +977,7 @@ and keep its secrets in the operating system instead of a text file.
    daemon. One or the other, never both at once (DK-2).
 3. **Chat in v1.** Decided (2026-11-10): yes, besides control (start, stop, status, secrets).
 4. **Where unasked messages go.** Decided (2026-11-10): to Telegram only (DK-4 AC5). Changed
-   (2026-11-25, backlog B14): to Telegram and to the app while it is connected (DK-22), so an
+   (2026-11-25): to Telegram and to the app while it is connected (DK-22), so an
    app-only principal gets reminders and summaries too.
 5. **A missed weekly summary.** Decided (2026-11-10): it stays missed, as today (R-10): if the
    app is closed on Sunday at the summary's time, that week has none (DK-7 AC2).

@@ -16,6 +16,9 @@
 // through a small JavaScript package in `node_modules` that re-exports its `src/index.ts`: Node
 // strips the types of a `.ts` file only outside `node_modules`.
 //
+// It also writes the app's third-party notices for the target (scripts/third-party-notices.mjs),
+// which `tauri.release.conf.json` ships as `THIRD-PARTY-NOTICES.txt`.
+//
 // Run it again at will: it rebuilds the folder from scratch, beside it, and swaps it in at the end.
 // Imported instead of run (scripts/test/stage-daemon.test.ts), it stages nothing: it only exports
 // the helpers below.
@@ -35,6 +38,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { NOTICES, writeNotices } from './third-party-notices.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const OUT = join(ROOT, 'apps/desktop/src-tauri/resources/daemon');
@@ -264,6 +268,8 @@ const stage = async () => {
   if (NODE.version.split('.')[0] !== major)
     fail(`Node ${NODE.version} is not .node-version's ${major}`);
 
+  // A failed run leaves no notices of another target beside the new daemon folder.
+  rmSync(NOTICES, { force: true });
   rmSync(PARTIAL, { recursive: true, force: true });
   mkdirSync(PARTIAL, { recursive: true });
   copySources(PARTIAL);
@@ -280,6 +286,10 @@ const stage = async () => {
   rmSync(OUT, { recursive: true, force: true });
   renameSync(PARTIAL, OUT);
   console.info(`stage-daemon: ${relative(ROOT, OUT)} is ready for ${target}`);
+  const notices = writeNotices(target);
+  console.info(
+    `stage-daemon: ${relative(ROOT, NOTICES)} lists ${notices.rust} crates and ${notices.js} packages`,
+  );
 };
 
 // Run as `node scripts/stage-daemon.mjs`, not imported (Node 24.2+ says which module is main; an
