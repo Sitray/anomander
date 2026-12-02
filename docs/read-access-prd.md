@@ -40,8 +40,7 @@ in the app of apps.
   to the local machine or a private network only.
 - **Mode is always there.** No row is served without the mode of its expense.
 - **Money in cents, in its own currency.** Readers format it themselves. Every row that carries
-  an amount says its currency (`moneda`, ISO 4217), and no total adds two currencies (DK-25,
-  backlog B71).
+  an amount says its currency (`moneda`, ISO 4217), and no total adds two currencies (DK-25).
 
 ## 5. Requirements (draft)
 
@@ -60,7 +59,7 @@ refuted expenses are never served as expenses; pending ones are counted apart (R
     none is pending), and both `NULL` when they are in several. `por_moneda` is a JSON array with
     one `{"moneda", "cantidad", "total_cents"}` per currency, by code (`[]` when none is).
   `supermarket_purchases` stays as it is. `moneda` and `por_moneda` were added by
-  `0010_read_views_currency.sql` (backlog B71), after the columns readers already had.
+  `0010_read_views_currency.sql`, after the columns readers already had.
   - AC1: "23 € cena" gives one `gastos` row with `total_cents = 2300`, `modo = 'declared'`
     and `origen = 'texto'`, and no `lineas_de_compra` row. A receipt gives `origen = 'ticket'`
     and one `lineas_de_compra` row per line, whose `gasto_id` is the expense's `id`.
@@ -69,7 +68,7 @@ refuted expenses are never served as expenses; pending ones are counted apart (R
   - AC3: `pending` and `refuted` expenses appear in neither `gastos` nor `lineas_de_compra`;
     two pending expenses of 10,00 € and 5,00 € give `pendientes_de_confirmar` a count of 2, a
     total of 1500 and `moneda = 'EUR'`.
-  - AC4 (backlog B71): every `gastos` and `lineas_de_compra` row says its expense's currency in
+  - AC4: every `gastos` and `lineas_de_compra` row says its expense's currency in
     `moneda`. Pending expenses of 10,00 € and 3,00 US$ give `pendientes_de_confirmar` a count of
     2, `total_cents` and `moneda` `NULL`, and `por_moneda`
     `[{"moneda":"EUR","cantidad":1,"total_cents":1000},{"moneda":"USD","cantidad":1,"total_cents":300}]`:
