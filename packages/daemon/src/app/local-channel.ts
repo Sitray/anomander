@@ -36,6 +36,8 @@ export const startChannel = (
   aiUsage?: () => { calls: number; limit: number },
   /** DK-22: an app connected, so what waited for a door can go out. */
   onConnected?: () => void,
+  /** DK-23 AC6: the models the setup names that pi-ai's catalogue lacks. */
+  unavailableModels?: readonly string[],
 ): LocalChannel | undefined =>
   config.localToken === undefined
     ? undefined
@@ -52,6 +54,7 @@ export const startChannel = (
         ...(probe === undefined ? {} : { probe }),
         ...(aiUsage === undefined ? {} : { aiUsage }),
         ...(onConnected === undefined ? {} : { onConnected }),
+        ...(unavailableModels === undefined ? {} : { unavailableModels }),
       });
 
 export interface ChannelViewsDeps {

@@ -66,6 +66,10 @@ const es = {
     stopped: 'Parado',
     failing: 'Se ha cerrado',
     notConfigured: 'Falta configurarlo',
+    /** DK-23 AC6: it runs, but a model the setup names is not in pi-ai's catalogue. */
+    modelUnavailable: 'Falta un modelo',
+    modelUnavailableDetail: (models: readonly string[]) =>
+      `El modelo guardado${models.length === 0 ? '' : ` (${models.join(', ')})`} ya no está disponible. Elige otro en Configuración. Mientras, solo sigue funcionando lo que no usa la IA, como los recordatorios.`,
 
     /** DK-1 AC2: the shell is already starting it again. */
     failingDetail: 'ANOMANDER se ha cerrado solo. Arrancando otra vez…',
@@ -78,6 +82,8 @@ const es = {
       gave_up:
         'Ha fallado 3 veces en 5 minutos y ya no se reintenta solo. Mira el error y arráncalo cuando quieras.',
       stopped_by_principal: 'Lo has parado tú.',
+      /** Only while running: `describeStatus` says it with the models it knows. */
+      model_unavailable: 'El modelo guardado ya no está disponible.',
     },
     /** Stopped before it ever ran, with no reason from the shell: only the error says why. */
     failedToStart: 'No ha podido arrancar.',
@@ -229,6 +235,9 @@ const es = {
     /** T1b: the step targets an app ANOMANDER never acts on; the task ends. */
     computerBlocked: (app: string) =>
       `No actúo sobre ${app}: es una app protegida. He detenido la tarea.`,
+    /** T1b: the shell could not tell which app the step would act on; nothing was done. */
+    computerUnidentified:
+      'No lo he hecho: no he podido identificar la app que tienes delante. He detenido la tarea.',
     get computerPermission() {
       return onWindows()
         ? 'Todavía no puedo usar tu ordenador en Windows.'
@@ -792,6 +801,9 @@ const en: Strings = {
     stopped: 'Stopped',
     failing: 'Closed unexpectedly',
     notConfigured: 'Not set up yet',
+    modelUnavailable: 'A model is missing',
+    modelUnavailableDetail: (models: readonly string[]) =>
+      `The saved model${models.length === 0 ? '' : ` (${models.join(', ')})`} is no longer available. Choose another one in Settings. Meanwhile, only what needs no AI keeps working, such as reminders.`,
 
     failingDetail: 'ANOMANDER closed on its own. Starting it again…',
     reasons: {
@@ -803,6 +815,7 @@ const en: Strings = {
       gave_up:
         'It failed 3 times in 5 minutes and no longer retries on its own. Check the error and start it when you like.',
       stopped_by_principal: 'You stopped it.',
+      model_unavailable: 'The saved model is no longer available.',
     },
     failedToStart: 'It could not start.',
 
@@ -931,6 +944,8 @@ const en: Strings = {
       label === '' ? `On screen: an unnamed ${noun}.` : `On screen: the ${noun} “${label}”.`,
     computerBlocked: (app: string) =>
       `I don't act on ${app}: it's a protected app. I've stopped the task.`,
+    computerUnidentified:
+      "I didn't do it: I couldn't identify the app in front of you. I've stopped the task.",
     get computerPermission() {
       return onWindows()
         ? "I can't use your computer on Windows yet."

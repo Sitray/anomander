@@ -175,7 +175,7 @@ describe('/start and the setup guide (R-28)', () => {
     await startGuide({ ANOMANDER_MODEL: 'openai/gpt-5.5', ANOMANDER_VISION_MODEL: 'openai/nope' });
 
     expect((await api.waitForSent(1))[0]?.text).toBe(
-      '¡Hola! Me falta:\n- Un modelo que exista en ANOMANDER_VISION_MODEL: openai/nope no lo encuentro.',
+      '¡Hola! Me falta:\n- Otro modelo en ANOMANDER_VISION_MODEL: openai/nope ya no está disponible o no existe.',
     );
   });
 });

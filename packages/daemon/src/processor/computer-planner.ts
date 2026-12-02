@@ -168,6 +168,10 @@ const looksCareful = (action: ComputerAction): boolean => {
       // Whatever is held with them: Shift+Enter still submits a form.
       if (PRESSING_KEYS.has(action.key)) return true;
       const modifiers = new Set(action.modifiers);
+      // Alone or with Shift, Backspace, a letter or a digit types or deletes in a field and is a
+      // shortcut anywhere else (Gmail's E archives, Mail's Backspace deletes the selected
+      // message). Only the focus tells which, and the daemon cannot see it: the shell reads it
+      // before pressing them and asks off a field, as it does for typed text (T1b).
       if (modifiers.size === 0) return false;
       if (modifiers.size > 1) return true;
       if (modifiers.has('shift')) return false;

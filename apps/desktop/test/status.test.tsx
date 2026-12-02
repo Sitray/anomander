@@ -83,6 +83,29 @@ describe('wording and action', () => {
     }
   });
 
+  it('DK-23 AC6: running with a saved model pi-ai no longer lists, says so and leads to the setup', () => {
+    const props = renderStatus(RUNNING, { unavailableModels: ['openai/o3-mini'] });
+
+    expect(screen.getByRole('status').textContent).toBe(status.modelUnavailable);
+    expect(screen.getByText(status.modelUnavailableDetail(['openai/o3-mini']))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: status.stop })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: status.configure }));
+    expect(props.onToggleSetup).toHaveBeenCalledOnce();
+    cleanup();
+
+    // The shell's own word, before the chat's connection names the model.
+    renderStatus({ state: 'running', reason: 'model_unavailable', lastError: null });
+    expect(screen.getByRole('status').textContent).toBe(status.modelUnavailable);
+    expect(screen.getByText(status.modelUnavailableDetail([]))).toBeTruthy();
+    expect(screen.getByRole('button', { name: status.configure })).toBeTruthy();
+    cleanup();
+
+    // Every model known: running as ever.
+    renderStatus(RUNNING, { unavailableModels: [] });
+    expect(screen.getByRole('status').textContent).toBe(status.running);
+    expect(screen.getByRole('button', { name: status.stop })).toBeTruthy();
+  });
+
   it('starts, stops and leads to the setup', () => {
     const start = renderStatus(stopped('stopped_by_principal'));
     fireEvent.click(screen.getByRole('button', { name: status.start }));

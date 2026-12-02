@@ -157,7 +157,7 @@ describe('the setup guide in the app (DK-23 AC5)', () => {
     const text = textOf(await (await client(daemon)).ask({ type: 'text', text: 'hola' }));
 
     expect(text).toBe(
-      '¡Hola! Me falta:\n- Un modelo que exista: google/nope no lo encuentro. Elige otro en Configuración.',
+      '¡Hola! Me falta:\n- Otro modelo: google/nope ya no está disponible o no existe. Elige otro en Configuración.',
     );
   });
 
@@ -322,6 +322,22 @@ describe('"Probar" (DK-23 AC4)', () => {
       });
       expect(await probe(daemon)).toBe('vision_model_text_only');
     });
+
+    it('says so without waiting for a connection check that does not answer', async () => {
+      const daemon = await withPhotoModel(TEXT_ONLY, 'deepseek/deepseek-v4-pro', {
+        setupGaps: () => new Promise(() => {}),
+      });
+      expect(await probe(daemon)).toBe('vision_model_text_only');
+    }, 2_000);
+
+    it('says first that a saved model left the catalogue (DK-23 AC6)', async () => {
+      const daemon = await withPhotoModel(TEXT_ONLY, 'deepseek/deepseek-v4-pro', {
+        model: undefined,
+        modelGaps: [{ kind: 'model_unknown', variable: 'ANOMANDER_MODEL', model: 'google/gone' }],
+        setupGaps: () => new Promise(() => {}),
+      });
+      expect(await probe(daemon)).toBe('model_unknown');
+    }, 2_000);
 
     it('passes with a photo model that reads images', async () => {
       const complete = vi.fn(async () => answer({}));

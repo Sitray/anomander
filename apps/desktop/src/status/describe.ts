@@ -16,10 +16,28 @@ export interface StatusView {
   error: string | null;
 }
 
-export const describeStatus = ({ state, reason, lastError }: DaemonStatus): StatusView => {
+/**
+ * DK-23 AC6: a running daemon whose saved model pi-ai's catalogue lacks does nothing that
+ * needs the model, so it is not "running" as ever: the setup is where to pick another. The shell
+ * says so with `model_unavailable`; `unavailableModels`, which the chat's connection gets from
+ * the daemon, names them.
+ */
+export const describeStatus = (
+  { state, reason, lastError }: DaemonStatus,
+  unavailableModels: readonly string[] = [],
+): StatusView => {
   const { status } = strings;
   switch (state) {
     case 'running':
+      if (reason === 'model_unavailable' || unavailableModels.length > 0) {
+        return {
+          tone: 'alert',
+          title: status.modelUnavailable,
+          detail: status.modelUnavailableDetail(unavailableModels),
+          action: 'configure',
+          error: null,
+        };
+      }
       return { tone: 'on', title: status.running, detail: null, action: 'stop', error: null };
     case 'starting':
       return { tone: 'busy', title: status.starting, detail: null, action: 'stop', error: null };

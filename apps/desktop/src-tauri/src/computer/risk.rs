@@ -72,6 +72,20 @@ const PRESSABLE_ROLES: &[&str] = &[
     "AXMenuBarItem",
     "AXLink",
 ];
+/// Roles that only hold other elements, and what an element whose role was not read reads as.
+/// A web or Electron page without its accessibility is groups up to its window: a click there
+/// may press anything, and nothing on the screen says what.
+const CONTAINER_ROLES: &[&str] = &[
+    "",
+    "AXUnknown",
+    "AXGroup",
+    "AXWebArea",
+    "AXScrollArea",
+    "AXSplitGroup",
+    "AXLayoutArea",
+    "AXWindow",
+    "AXApplication",
+];
 /// Fields text is typed into.
 pub const TEXT_INPUT_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox"];
 
@@ -148,16 +162,26 @@ impl AxElement {
 }
 
 /// A click on the element under the point (first) or its ancestors (after it): it presses the
-/// nearest control, named by its own text or the text inside it. Nothing read is of care.
+/// nearest control, named by its own text or the text inside it. Nothing read is of care, and
+/// neither is a chain of containers only, as a focus that reads as a group is (`careful_return`).
+/// Without a control, any element named with a word of care is: a web page's button is often a
+/// `div` whose text or icon is all there is to read.
 pub fn careful_click(chain: &[AxElement]) -> bool {
-    if chain.is_empty() {
-        return true;
-    }
     let Some(pressable) = chain.iter().position(AxElement::is_pressable) else {
-        return false;
+        return chain
+            .iter()
+            .all(|element| CONTAINER_ROLES.contains(&element.role.as_str()))
+            || named_with_care(chain).is_some();
     };
     let label = pressed_label(chain, pressable);
     label.is_empty() || is_careful_text(&label)
+}
+
+/// The first element of `chain` whose own name has a word of care.
+fn named_with_care(chain: &[AxElement]) -> Option<&AxElement> {
+    chain
+        .iter()
+        .find(|element| is_careful_text(&element.label()))
 }
 
 /// The text of the pressable element at `pressable` in `chain` and of the elements inside it.
@@ -195,13 +219,21 @@ pub fn careful_typing(focus: &Focus) -> bool {
     !focus.element.is_text_input()
 }
 
+/// A key that types or deletes in a field, as text does: Backspace, a letter or a digit. Anywhere
+/// else it is a shortcut (Gmail's E archives, Mail's Backspace deletes the selected message), so
+/// it is judged on the focus as typing is (`careful_typing`).
+pub fn types_like_text(key: &str) -> bool {
+    key == "backspace" || (key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
 /// What the screen shows at a click, for the principal: the control it presses, or else the
-/// element under the point. `None` when nothing was read.
+/// element named with a word of care, or else the element under the point. `None` when nothing
+/// was read.
 pub fn seen_at_click(chain: &[AxElement]) -> Option<Seen> {
     let first = chain.first()?;
     Some(match chain.iter().position(AxElement::is_pressable) {
         Some(pressable) => Seen::new(&chain[pressable].role, &pressed_label(chain, pressable)),
-        None => Seen::new(&first.role, &first.label()),
+        None => Seen::of(named_with_care(chain).unwrap_or(first)),
     })
 }
 
@@ -331,13 +363,63 @@ mod tests {
             "AXTextField",
             "Barra de direcciones"
         )]));
-        // A word of care outside anything pressable is not a press.
-        assert!(!careful_click(&[element("AXStaticText", "Enviar")]));
+        // Text or an image outside anything pressable, named with no word of care.
         assert!(!careful_click(&[
-            element("AXStaticText", "Enviar"),
+            element("AXStaticText", "Recibidos"),
             element("AXGroup", ""),
             element("AXWindow", "Correo"),
         ]));
+        assert!(!careful_click(&[element("AXImage", "Logo")]));
+    }
+
+    #[test]
+    fn a_word_of_care_outside_anything_pressable_is_careful() {
+        // A web page's button is often a `div`: its text or its icon is all there is to read.
+        assert!(careful_click(&[element("AXStaticText", "Enviar")]));
+        assert!(careful_click(&[
+            element("AXStaticText", "Enviar"),
+            element("AXGroup", ""),
+            element("AXWebArea", "Correo"),
+            element("AXWindow", "Correo"),
+        ]));
+        let icon = AxElement {
+            role: "AXImage".into(),
+            description: Some("Eliminar".into()),
+            ..AxElement::default()
+        };
+        assert!(careful_click(&[icon.clone(), element("AXGroup", "")]));
+        // And what the principal is shown is the element that said it.
+        assert_eq!(
+            seen_at_click(&[element("AXGroup", ""), icon, element("AXWindow", "Correo")]),
+            Some(Seen::new("AXImage", "Eliminar"))
+        );
+    }
+
+    #[test]
+    fn a_click_where_only_containers_were_read_is_careful() {
+        // What an Electron or web page without its accessibility reads as, up to its window.
+        assert!(careful_click(&[
+            element("AXGroup", ""),
+            element("AXWebArea", "Gmail"),
+            element("AXScrollArea", ""),
+            element("AXWindow", "Gmail"),
+        ]));
+        assert!(careful_click(&[element("AXUnknown", "")]));
+        assert!(careful_click(&[AxElement::default()]));
+        // A label the processor or the page wrote on a group is still no control.
+        assert!(careful_click(&[element("AXGroup", "Abrir")]));
+    }
+
+    #[test]
+    fn keys_that_type_or_delete_are_told_from_those_that_move() {
+        for key in ["backspace", "e", "y", "3", "z"] {
+            assert!(types_like_text(key), "{key}");
+        }
+        for key in [
+            "tab", "escape", "up", "down", "left", "right", "enter", "space",
+        ] {
+            assert!(!types_like_text(key), "{key}");
+        }
     }
 
     fn search(title: &str) -> AxElement {

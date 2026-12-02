@@ -128,6 +128,8 @@ const reading = (reason: string, action: ComputerAction): { seen?: string; text?
 };
 /** T1b: the step targets an app ANOMANDER never acts on (`computer_blocked:<app>`). */
 const BLOCKED = 'computer_blocked:';
+/** T1b: the shell could not identify the app the step targets, which may be one of those. */
+const UNIDENTIFIED = 'computer_unidentified';
 
 /**
  * What became of an answer `answer` was given: `routine` for a step performed without asking (on
@@ -265,10 +267,16 @@ export class ComputerTaskSession {
       const current = mine === this.run;
       if (current) this.rest();
       const reason = String(error);
-      if (reason.startsWith(BLOCKED)) {
+      if (reason.startsWith(BLOCKED) || reason === UNIDENTIFIED) {
         // Nothing was done, and nothing is: the task ends here.
         dispatch({ type: 'refused', id });
-        if (current) onProblem(strings.chat.computerBlocked(reason.slice(BLOCKED.length)));
+        if (current) {
+          onProblem(
+            reason === UNIDENTIFIED
+              ? strings.chat.computerUnidentified
+              : strings.chat.computerBlocked(reason.slice(BLOCKED.length)),
+          );
+        }
         return;
       }
       if (reason === CAREFUL || reason.startsWith(`${CAREFUL}:`)) {

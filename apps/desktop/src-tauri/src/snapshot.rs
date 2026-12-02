@@ -12,7 +12,8 @@ pub enum DaemonState {
     Failing,
 }
 
-/// Why the daemon is not running, when the shell knows.
+/// Why the daemon is not running, when the shell knows; or, with `ModelUnavailable`, why it runs
+/// without doing what needs a model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
@@ -26,6 +27,10 @@ pub enum StopReason {
     GaveUp,
     /// Stopped from the menu bar or the window.
     StoppedByPrincipal,
+    /// DK-23 AC6: only with `Running`. A model the setup names is not in pi-ai's catalogue
+    /// (`anomander models unavailable: …` in the daemon's output): it keeps the store and the jobs
+    /// that need no model, and answers every message with the setup guide.
+    ModelUnavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -177,6 +182,7 @@ mod tests {
             (StopReason::BotInUse, "bot_in_use"),
             (StopReason::GaveUp, "gave_up"),
             (StopReason::StoppedByPrincipal, "stopped_by_principal"),
+            (StopReason::ModelUnavailable, "model_unavailable"),
         ];
         for (reason, name) in reasons {
             assert_eq!(

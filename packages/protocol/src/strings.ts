@@ -495,9 +495,12 @@ const es = {
   /** S-71. */
   setupModelUnset: () =>
     '- El modelo y el modelo de visión (ANOMANDER_MODEL y ANOMANDER_VISION_MODEL en el .env).',
-  /** S-72. `variable` is `ANOMANDER_MODEL` or `ANOMANDER_VISION_MODEL`. */
+  /**
+   * S-72. `variable` is `ANOMANDER_MODEL` or `ANOMANDER_VISION_MODEL`. Also a model pi-ai's
+   * catalogue dropped after it was saved (DK-23 AC6).
+   */
   setupModelUnknown: (variable: string, model: string) =>
-    `- Un modelo que exista en ${variable}: ${model} no lo encuentro.`,
+    `- Otro modelo en ${variable}: ${model} ya no está disponible o no existe.`,
   /** S-73. `provider` is the login button label, such as `ChatGPT`, or the pi-ai provider ID. */
   setupProviderUnconnected: (provider: string) =>
     `- Conectar tu cuenta de ${provider} (/login o su API key en el .env).`,
@@ -506,7 +509,7 @@ const es = {
   appSetupModelUnset: () => '- Elegir el modelo: abre Configuración, en la barra de arriba.',
   /** S-172. */
   appSetupModelUnknown: (model: string) =>
-    `- Un modelo que exista: ${model} no lo encuentro. Elige otro en Configuración.`,
+    `- Otro modelo: ${model} ya no está disponible o no existe. Elige otro en Configuración.`,
   /** S-173. `provider` as in S-73. */
   appSetupProviderUnconnected: (provider: string) =>
     `- Conectar tu cuenta de ${provider}: pon su clave en Configuración o conéctala en Suscripciones.`,
@@ -758,12 +761,12 @@ const en: typeof es = {
   setupModelUnset: () =>
     '- The model and the vision model (ANOMANDER_MODEL and ANOMANDER_VISION_MODEL in the .env).',
   setupModelUnknown: (variable, model) =>
-    `- A model that exists in ${variable}: I can't find ${model}.`,
+    `- Another model in ${variable}: ${model} is no longer available or doesn't exist.`,
   setupProviderUnconnected: (provider) =>
     `- Your ${provider} account connected (/login or its API key in the .env).`,
   appSetupModelUnset: () => '- The model chosen: open Settings, in the bar at the top.',
   appSetupModelUnknown: (model) =>
-    `- A model that exists: I can't find ${model}. Pick another one in Settings.`,
+    `- Another model: ${model} is no longer available or doesn't exist. Pick another one in Settings.`,
   appSetupProviderUnconnected: (provider) =>
     `- Your ${provider} account connected: add its key in Settings or connect it in Subscriptions.`,
   confirmWeeklySummary: () => 'Shall I send you a summary of your expenses every week?',

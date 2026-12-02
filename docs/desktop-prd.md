@@ -189,13 +189,17 @@ and keep its secrets in the operating system instead of a text file.
     right before a step nobody allowed, it reads the screen itself (the Accessibility element
     under the point, or the one with the focus and its window's default button) and asks for it
     instead when what is there is of care: a click on a control named with the same words, or
-    one that says nothing; Enter or Space anywhere but in a search or address field (a web form,
-    a terminal or a message box sends on Enter); text typed anywhere but into a field; and any
-    step whose element or app cannot be read, such as an Electron app's page that reads as a
-    group (T1b, made stricter on 2026-11-20 after its verifier). Then the chat shows what the
-    screen showed, not what the processor said. No step, allowed or not, acts on ANOMANDER
-    itself, System Settings, the login and authorization prompts, Keychain Access or a password
-    manager: the app refuses it, says so and ends the task.
+    one that says nothing, and a click on no control where any element read is named with them
+    (a web page's button is often only text or an icon); Enter or Space anywhere but in a search or address field (a web form,
+    a terminal or a message box sends on Enter); text typed, and Backspace, a letter or a digit
+    pressed alone or with Shift, anywhere but into a field (elsewhere they are shortcuts: Mail's
+    Backspace deletes the selected message, Gmail's E archives); and any step whose element
+    cannot be read, such as a click or a focus on an Electron app's page that reads as groups
+    (T1b, made stricter on 2026-11-20 and on 2026-12-01).
+    Then the chat shows what the screen showed, not what the processor said. No step, allowed
+    or not, acts on ANOMANDER itself, System Settings, the login and authorization prompts,
+    Keychain Access, a password manager or an app the screen does not identify: the app refuses
+    it, says so and ends the task.
     There is one task at a time: starting another ends the one before. While a task runs by
     itself the app stays out of the way (asked by the principal on 2026-11-10: "arregla lo de que se cierre y
     abra la app") and comes back when a step needs permission or the task ends; the chat and the
@@ -753,7 +757,28 @@ and keep its secrets in the operating system instead of a text file.
     que estar en marcha." while it is not running.
   - AC5: while setup is incomplete (R-28), the app's chat gets S-70 with S-171 to S-173, about the
     window instead of `.env` and `/login`; an unknown model named for both models is said once.
-    Telegram keeps S-71 to S-73.
+    Telegram keeps S-71 to S-73. S-172 reads "- Otro modelo: {modelo} ya no está disponible o no
+    existe. Elige otro en Configuración." (S-72 likewise, with its variable), since the model may
+    be one pi-ai dropped after it was saved (AC6).
+  - AC6: a saved model pi-ai's catalogue no longer lists (DK-23 AC6, as pi-ai 1.7
+    dropped `openai/o3-mini`) never switches ANOMANDER off. The shell cannot tell, so it starts the
+    daemon as usual; the daemon keeps the store, its migrations, the read API, the windows' views
+    and every scheduled job that needs no model (PRD R-28 AC4), and answers every message with the
+    guide (AC5). It says so in three places, so nothing says ANOMANDER is running as ever:
+    - its output, once at start and before the local channel listens: `anomander models
+      unavailable: <provider/id> …`. The shell reads it as it reads the listening line (DK-3) and
+      keeps the daemon `running` with the reason `model_unavailable` until it stops;
+    - the local channel: every connection gets `{ type: 'models_unavailable', inReplyTo: null,
+      models: ['<provider/id>', …] }` (`ChatModelsUnavailable` in `packages/protocol`) as it opens,
+      as `login_waiting` is pushed. It answers no request and is optional: a window that ignores
+      it still gets the guide in the chat. What the window knew of it ends with its connection;
+    - the window's status: "Falta un modelo" ("A model is missing") instead of "En marcha", with
+      "El modelo guardado ({modelo}) ya no está disponible. Elige otro en Configuración. Mientras,
+      solo sigue funcionando lo que no usa la IA, como los recordatorios." and "Configurar"; the
+      setup opens by itself. The menu bar says "ANOMANDER necesita otro modelo: el guardado ya no
+      está disponible" ("ANOMANDER needs another model: the saved one is no longer available")
+      and still offers "Detener ANOMANDER". "Probar" answers "ANOMANDER no conoce ese modelo.
+      Elige otro." (AC4) with no call.
 
 - DK-24 "Permitir siempre" on a connection (2026-11-25: "Connections ask "Permitir"
   even to read (presets saved with `readOnly: []`, `ConnectionsScreen.tsx:597`) and show raw JSON

@@ -14,6 +14,13 @@ click opens the chat and the right button the menu. With no notch or menu bar, t
 the top centre of the main screen's work area (`data-floating` in `src/notch/`). Build and run it
 as the root README's "Run the app on Windows" says.
 
+On Windows one ANOMANDER runs at a time (`src-tauri/src/single_instance.rs`): opened again, from
+the Start menu or a shortcut, the new launch exits before it starts anything and the running app
+shows its chat. macOS needs no guard: LaunchServices keeps one instance and a second launch
+reaches the running app as `RunEvent::Reopen`, which shows the chat. The daemon keeps its own lock
+on the data folder: a second daemon on the same data (one from Docker, say) still stops with "Ya
+hay otro ANOMANDER abierto con estos mismos datos".
+
 This file covers the window. The two halves meet in `src/shell.ts`: every command and event they
 exchange, mirrored by the Rust side. Change both together.
 
@@ -210,10 +217,16 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   element with its window's default button for keys and text. `perform_action` takes
   `permitted`, which the window sets only after "Permitir". A step nobody permitted is performed
   only when the screen shows a routine one (`computer/risk.rs`): a click on a control whose name
-  is of care (or says nothing), Enter or Space anywhere but in a search or address field (its
-  subrole `AXSearchField`, or a name or hint with search, buscar, búsqueda, dirección, address or
-  URL, and not a mail address), text typed anywhere but into a field, and anything whose element
-  or app cannot be read answer `computer_careful:<role>:<name>` (or just `computer_careful`).
+  is of care (or says nothing), a click on no control where only containers were read (groups,
+  a web area, a scroll area, up to the window: a page without its accessibility) or where any
+  element read is named with a word of care (a web page's `div` button: its text "Enviar" or
+  its icon "Eliminar"), Enter or Space anywhere but
+  in a search or address field (its subrole `AXSearchField`, or a name or hint with search,
+  buscar, búsqueda, dirección, address or URL, and not a mail address), text typed, and
+  Backspace, a letter or a digit pressed alone or with Shift, anywhere but into a field (they
+  are shortcuts elsewhere), and anything whose element cannot be read answer
+  `computer_careful:<role>:<name>` (or just `computer_careful`). Tab, Escape, the arrows and
+  the shortcuts the daemon judged go as before.
   The chat then shows the step with "Permitir", as if the daemon had asked, and says what the
   screen showed: a click is said again with the control's own name, other steps get a note
   ("En pantalla: campo «Escribe un mensaje»."). Before reading, the shell asks the app with the
@@ -226,7 +239,9 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   and authentication prompts, Keychain Access, Passwords, 1Password, Bitwarden, Dashlane,
   LastPass, KeePassXC, Enpass, Proton Pass, NordPass and Keeper; the shell answers
   `computer_blocked:<app>` and the chat ends the task with "No actúo sobre <app>: es una app
-  protegida. He detenido la tarea."
+  protegida. He detenido la tarea." Nor does any action reach an app the shell cannot identify,
+  which may be one of them: it answers `computer_unidentified` and the chat ends the task with
+  "No lo he hecho: no he podido identificar la app que tienes delante. He detenido la tarea."
 - **A task with connections** (DK-11) is asked in words, as a plain text the daemon routes
   (DK-13). The daemon runs it; a call that needs permission arrives as a reply with
   "Permitir" and "Detener" buttons, pressed like any other. The servers are the ones of
@@ -351,6 +366,15 @@ is framework-free, so it is tested against a fake `WebSocket` (`test/fake-web-so
   local channel is its only front door. Without Telegram and without a model it is
   `not_configured`. `apply_setup` (`src-tauri/src/setup.rs`) and the setup screen refuse half of
   Telegram; a token stored before counts as typed, and an empty chat ID leaves it unused.
+- **A saved model pi-ai no longer lists** (DK-23 AC6, as pi-ai 1.7 dropped
+  `openai/o3-mini`) cannot be seen by the shell, which spawns the daemon as usual. The daemon
+  keeps its store and the jobs that need no model and logs `anomander models unavailable: …`
+  before it listens; the supervisor (`src-tauri/src/daemon/supervisor.rs`, `output.rs`) reads it
+  as it reads the listening line and keeps the daemon `running` with the reason
+  `model_unavailable`, so the menu bar says "ANOMANDER necesita otro modelo: el guardado ya no
+  está disponible". The daemon also pushes `models_unavailable` on every connection of the local
+  channel; the chat client hands the models' names up to `App`. Either way the window shows
+  "Falta un modelo" instead of "En marcha" and opens the setup by itself (desktop PRD DK-23 AC6).
 - **Secrets** typed in the setup screen, or as a value in the connections screen, stay in
   uncontrolled fields and a ref, never in React state or a DOM attribute, and are dropped once
   saved. Stored secrets are never sent to the window: it only knows whether each one is stored.

@@ -69,6 +69,12 @@ export interface ChatClientOptions {
    * whenever the connection is not open: the daemon says it again on the next one.
    */
   onLoginWaiting?: (waiting: boolean) => void;
+  /**
+   * DK-23 AC6: the models the setup names that pi-ai's catalogue lacks, as the daemon says
+   * when the connection opens. Empty whenever the connection is not open: the daemon says it
+   * again on the next one.
+   */
+  onModelsUnavailable?: (models: string[]) => void;
   /** Defaults to the platform's `WebSocket`. */
   createSocket?: (url: string, protocols: string[]) => ChatSocket;
 }
@@ -351,6 +357,16 @@ const parseEvent = (data: unknown): ChatEvent | undefined => {
     const event = JSON.parse(data) as Partial<ChatEvent> | null;
     if (event?.type === 'reply') return withErased(withOffer(withRoute(event as ChatReply)));
     if (event?.type === 'notice') return parseNotice(event as Record<string, unknown>);
+    if (event?.type === 'models_unavailable') {
+      const { models } = event as { models: unknown };
+      return Array.isArray(models)
+        ? {
+            type: 'models_unavailable',
+            inReplyTo: null,
+            models: models.filter((model): model is string => typeof model === 'string'),
+          }
+        : undefined;
+    }
     if (event?.type === 'login_waiting') {
       const { waiting } = event as { waiting: unknown };
       return typeof waiting === 'boolean'
@@ -402,6 +418,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     onProgress,
     onNotice,
     onLoginWaiting,
+    onModelsUnavailable,
     createSocket = (url, protocols) => new WebSocket(url, protocols),
   } = options;
 
@@ -418,6 +435,8 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     if (next === state) return;
     // B81: what the daemon said of a waiting login holds only while its connection is open.
     if (state === 'open') onLoginWaiting?.(false);
+    // DK-23 AC6: and so what it said of its models.
+    if (state === 'open') onModelsUnavailable?.([]);
     state = next;
     onConnection(next);
   };
@@ -523,6 +542,10 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
       }
       if (event?.type === 'login_waiting') {
         onLoginWaiting?.(event.waiting);
+        return;
+      }
+      if (event?.type === 'models_unavailable') {
+        onModelsUnavailable?.(event.models);
         return;
       }
       // A `rejected` without an id cannot be one of ours: every request carries its id.

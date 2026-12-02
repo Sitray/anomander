@@ -1,8 +1,13 @@
 // What the shell reads from the daemon's output: the line that says the local channel listens
-// (DK-3), and the last error line, which the window shows without any secret (DK-1 AC2).
+// (DK-3), the one that says a saved model is gone (DK-23 AC6), and the last error line,
+// which the window shows without any secret (DK-1 AC2).
 
 /// The line `main.ts` logs once the local channel listens; it carries the address, never the token.
 const LISTENING: &str = "anomander local channel listening on 127.0.0.1:";
+
+/// The line `packages/daemon/src/app.ts` logs at start while a model the setup names is not in
+/// pi-ai's catalogue; the models follow it.
+const MODELS_UNAVAILABLE: &str = "anomander models unavailable: ";
 
 /// How much of an error line the window gets; the full line stays in the daemon's own log.
 pub const MAX_ERROR_CHARS: usize = 300;
@@ -16,6 +21,13 @@ pub fn listening_port(line: &str) -> Option<u16> {
         return None;
     }
     port.parse().ok().filter(|port| *port != 0)
+}
+
+/// Whether `line` is `anomander models unavailable: <models>`.
+pub fn models_unavailable(line: &str) -> bool {
+    line.trim_end()
+        .strip_prefix(MODELS_UNAVAILABLE)
+        .is_some_and(|models| !models.trim().is_empty())
 }
 
 /// `line` with every non-empty secret replaced by `[secret]`, then cut to `MAX_ERROR_CHARS`.
@@ -74,6 +86,25 @@ mod tests {
             "say anomander local channel listening on 127.0.0.1:4312",
         ] {
             assert_eq!(listening_port(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_models_unavailable_line_is_told_apart() {
+        assert!(models_unavailable(
+            "anomander models unavailable: openai/o3-mini"
+        ));
+        assert!(models_unavailable(
+            "anomander models unavailable: openai/o3-mini google/x\r"
+        ));
+        for line in [
+            "",
+            "anomander models unavailable: ",
+            "anomander models unavailable:",
+            "say anomander models unavailable: openai/o3-mini",
+            "anomander local channel listening on 127.0.0.1:4312",
+        ] {
+            assert!(!models_unavailable(line), "{line}");
         }
     }
 

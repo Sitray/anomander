@@ -29,6 +29,14 @@ export interface AnomanderDeps<M> {
    * it, setup is always complete.
    */
   setupGaps?: () => Promise<readonly SetupGap[]>;
+  /**
+   * DK-23 AC6: the `model_unknown` gaps `resolveModels` found: a model `.env` names is not in
+   * pi-ai's catalogue, so `model` or `visionModel` may be `undefined`. The store, the read views
+   * and the jobs that need no model run as ever; every turn answers the guide (before the
+   * connection gaps), a probe answers `model_unknown`, the app is told on every connection, and a
+   * receipt queued for the budget waits, with its images, for a model. Empty by default.
+   */
+  modelGaps?: readonly SetupGap[];
   /** How long `stop` waits for the turns that run before it closes the store; 5 s by default. */
   shutdownDeadlineMs?: number;
   /** Points the bot at another Bot API server, such as the fake one in tests. */

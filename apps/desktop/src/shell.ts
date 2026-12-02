@@ -16,14 +16,17 @@ export type DaemonState = 'starting' | 'running' | 'stopped' | 'failing';
  * - `already_running`: another daemon runs on the same database (DK-2 AC1, exit code 3);
  * - `bot_in_use`: another ANOMANDER uses the Telegram bot (DK-2 AC2, exit code 4);
  * - `gave_up`: it exited 3 times within 5 minutes (DK-1 AC2);
- * - `stopped_by_principal`: stopped from the menu bar or the window.
+ * - `stopped_by_principal`: stopped from the menu bar or the window;
+ * - `model_unavailable`: only while `running` (DK-23 AC6): a model the setup names is
+ *   not in pi-ai's catalogue, so it does nothing that needs a model.
  */
 export type StopReason =
   | 'not_configured'
   | 'already_running'
   | 'bot_in_use'
   | 'gave_up'
-  | 'stopped_by_principal';
+  | 'stopped_by_principal'
+  | 'model_unavailable';
 
 export interface DaemonStatus {
   state: DaemonState;
@@ -275,8 +278,9 @@ export const shell = {
    * until `reveal`. `permitted` says the principal allowed it; without it the shell performs it
    * only when the screen shows a routine step (T1b). Rejects, and then nothing was done, with
    * `computer_permission` or `screen_permission` when macOS does not allow it,
-   * `computer_careful[:<role>:<name>]` when the screen shows a step of care nobody allowed, or
-   * `computer_blocked:<app>` when it targets an app ANOMANDER never acts on.
+   * `computer_careful[:<role>:<name>]` when the screen shows a step of care nobody allowed,
+   * `computer_blocked:<app>` when it targets an app ANOMANDER never acts on, or
+   * `computer_unidentified` when the app in front cannot be identified, allowed or not.
    */
   performAction: (
     action: ComputerAction,

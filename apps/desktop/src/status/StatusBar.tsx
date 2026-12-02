@@ -44,6 +44,11 @@ export interface StatusBarProps {
   memoryOpen?: boolean;
   onToggleMemory?: () => void;
   onDismissError: () => void;
+  /**
+   * DK-23 AC6: the models the running daemon says pi-ai's catalogue lacks, from its local
+   * channel. Empty, or absent, while there is none.
+   */
+  unavailableModels?: readonly string[];
 }
 
 /** Longer than this, or on several lines, an error starts collapsed. */
@@ -96,7 +101,7 @@ export function StatusBar(props: StatusBarProps) {
     expensesOpen,
   } = props;
   const { status } = strings;
-  const view = daemon === null ? LOADING : describeStatus(daemon);
+  const view = daemon === null ? LOADING : describeStatus(daemon, props.unavailableModels);
 
   const action = {
     start: { label: busy === 'start' ? status.startBusy : status.start, run: props.onStart },

@@ -196,6 +196,21 @@ describe('ComputerTaskSession', () => {
     expect(computer.perform).toHaveBeenCalledOnce();
   });
 
+  it('ends the task when the app in front cannot be identified, saying so', async () => {
+    await begin();
+    computer.perform.mockRejectedValueOnce('computer_unidentified');
+
+    session.answer('step-1', proposing('step-1', CLICK, false));
+    await settle();
+
+    expect(actions.at(-1)).toEqual({ type: 'refused', id: 'desktop:step-1' });
+    expect(problems).toEqual([strings.chat.computerUnidentified]);
+    expect(problems[0]).not.toContain('protegida');
+    expect(session.running).toBe(false);
+    await session.allow('desktop:step-1');
+    expect(computer.perform).toHaveBeenCalledOnce();
+  });
+
   it('stops mid-task: a waiting proposal is refused and nothing more is performed', async () => {
     await begin();
     session.answer('step-1', proposing('step-1', ENTER, true));

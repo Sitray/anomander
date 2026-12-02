@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   closeSync,
   existsSync,
   fchmodSync,
@@ -6,9 +7,10 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 
 // How many backups taken before migrations stay beside the database; older ones are deleted.
 export const KEPT_BACKUPS = 3;
@@ -61,7 +63,198 @@ export const hasDailyBackupOn = (db: Database.Database, now: Date): boolean => {
 
 // `<file>.backup-<label>-<stamp>[-n]`, where `label` matches the regular expression `labels`.
 const namePattern = (file: string, labels: string): RegExp =>
-  new RegExp(`^${escapeRegExp(file)}\\.backup-${labels}-(\\d{8}T\\d{6}Z)(?:-(\\d+))?$`);
+  new RegExp(`^${escapeRegExp(file)}\\.backup-(?:${labels})-(\\d{8}T\\d{6}Z)(?:-(\\d+))?$`);
+
+// Every kind of copy: taken before migrations (`v<n>`) and daily.
+const ANY_BACKUP = 'v\\d+|daily';
+
+/**
+ * R-23 AC7: one or more backup copies kept what an erase took from the
+ * database. The database itself was erased; each copy that failed was left exactly as it was. The
+ * message names how many copies failed and their error codes, never a path, which may name the
+ * principal.
+ */
+export class BackupsNotErasedError extends Error {
+  // Plain fields: Node strips types for the scripts and refuses parameter properties.
+  /** How many copies were left as they were. */
+  readonly failed: number;
+  /** How many copies there were; `null` when the folder could not be listed. */
+  readonly copies: number | null;
+  /** How many copies were erased but could not be vacuumed or set to mode 600 afterwards. */
+  readonly unfinished: number;
+
+  constructor(
+    failed: number,
+    copies: number | null,
+    reasons: readonly string[],
+    unfinished: readonly string[] = [],
+  ) {
+    const parts = [
+      ...(failed > 0
+        ? [
+            `not to ${failed} of ${copies} backup copies (${reasons.join(', ')}); ` +
+              'they were left as they were',
+          ]
+        : []),
+      ...(unfinished.length > 0
+        ? [
+            `${unfinished.length} of ${copies} backup copies, erased, could not be vacuumed or ` +
+              `set to mode 600 afterwards (${unfinished.join(', ')}); their freed pages may still ` +
+              'hold what was erased',
+          ]
+        : []),
+    ];
+    super(
+      copies === null
+        ? 'the erase was applied to the database but its backup copies could not be listed ' +
+            `(${reasons.join(', ')}); none was erased`
+        : `the erase was applied to the database but ${parts.join('; and ')}`,
+    );
+    this.name = 'BackupsNotErasedError';
+    this.failed = failed;
+    this.copies = copies;
+    this.unfinished = unfinished.length;
+  }
+}
+
+/**
+ * R-23 AC7: applies `erase`, the same erase the database just had, to every
+ * backup copy beside it, daily and taken before migrations, so what a forget erases survives in no
+ * copy while the copies stay recovery points. Each copy is first opened read-only and asked
+ * `needs`: a copy with nothing to erase is never written, nor its mode changed. Otherwise `erase`
+ * gets it open with the pragmas the database runs with (`secure_delete` among them); both must
+ * touch only the tables the copy has, as a copy taken before a migration may lack some
+ * (`hasTable`). The erased copy is then vacuumed, so its freed pages are gone, and set to mode 600.
+ * A leftover `.partial` (B54), never a backup but maybe holding the text, is deleted first. A copy
+ * that cannot be opened or erased is left as it was, never deleted or truncated; the others are
+ * still erased, and then `BackupsNotErasedError` is thrown. Synchronous from start to end, as every
+ * copy is written, so no backup of this process is taken meanwhile; the daemon lock keeps any other
+ * daemon away. An in-memory database has no copies.
+ */
+export const eraseInBackups = (db: Database.Database, copyErase: CopyErase): void => {
+  if (db.memory) return;
+  const folder = dirname(db.name);
+  const pattern = namePattern(basename(db.name), ANY_BACKUP);
+  // A raw file-system error names the folder, which may name the principal: only its code.
+  let reasons: string[];
+  let copies: string[];
+  try {
+    // A leftover `.partial` that cannot be deleted may hold the text: it counts as not erased.
+    reasons = removePartials(folder, pattern);
+    copies = readdirSync(folder).filter((name) => pattern.test(name));
+  } catch (error) {
+    throw new BackupsNotErasedError(1, null, [errorCode(error)]);
+  }
+  const total = copies.length + reasons.length;
+  const unfinished: string[] = [];
+  for (const name of copies) {
+    try {
+      eraseInCopy(join(folder, name), copyErase);
+    } catch (error) {
+      if (error instanceof ErasedUnfinished) unfinished.push(errorCode(error.cause));
+      else reasons.push(errorCode(error));
+    }
+  }
+  if (reasons.length > 0 || unfinished.length > 0) {
+    throw new BackupsNotErasedError(reasons.length, total, reasons, unfinished);
+  }
+};
+
+/** How `eraseInBackups` erases one copy. */
+export interface CopyErase {
+  /** Whether the copy, open read-only, holds anything to erase. */
+  needs: (copy: Database.Database) => boolean;
+  /** The erase, on the copy open for writing. */
+  erase: (copy: Database.Database) => void;
+}
+
+/** Whether the database, maybe a copy taken by an older schema, has the table `name`. */
+export const hasTable = (db: Database.Database, name: string): boolean =>
+  db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+  undefined;
+
+// The copy is opened as `openDatabase` runs the database, keeping its own journal mode.
+const openCopy = (file: string, readonly: boolean): Database.Database => {
+  const copy = new Database(file, { fileMustExist: true, readonly });
+  try {
+    copy.pragma('foreign_keys = ON');
+    copy.pragma('recursive_triggers = ON');
+    copy.pragma('secure_delete = ON');
+    return copy;
+  } catch (error) {
+    copy.close();
+    throw error;
+  }
+};
+
+const eraseInCopy = (file: string, { needs, erase }: CopyErase): void => {
+  // `null` when the read-only look failed: a copy left with a hot journal by a daemon stopped
+  // while erasing it can only be rolled back by a writer, so the writer decides.
+  let needed: boolean | null;
+  let unvacuumed = false;
+  try {
+    const reading = openCopy(file, true);
+    try {
+      needed = needs(reading);
+      unvacuumed = reading.pragma('freelist_count', { simple: true }) !== 0;
+    } finally {
+      reading.close();
+    }
+  } catch {
+    needed = null;
+  }
+  if (needed === false) {
+    // An erase whose VACUUM or mode 600 failed (`ErasedUnfinished`) is finished by the next one,
+    // the retry its error invites, though nothing is left there to erase.
+    if (unvacuumed) finish(file, true);
+    else if (!isPrivate(file)) finish(file, false);
+    return;
+  }
+  const copy = openCopy(file, false);
+  try {
+    if (needed !== true && !needs(copy)) return;
+    erase(copy);
+  } finally {
+    copy.close();
+  }
+  // Committed: a failure from here on leaves the copy erased, not as it was.
+  finish(file, true);
+};
+
+/** Vacuums the copy when asked, then sets its mode to 600; a failure is `ErasedUnfinished`. */
+const finish = (file: string, vacuum: boolean): void => {
+  try {
+    if (vacuum) {
+      const copy = openCopy(file, false);
+      try {
+        copy.exec('VACUUM');
+      } finally {
+        copy.close();
+      }
+    }
+    chmodSync(file, 0o600);
+  } catch (error) {
+    throw new ErasedUnfinished(error);
+  }
+};
+
+/** Whether only the owner can read the copy; always so on Windows, where modes do not apply. */
+const isPrivate = (file: string): boolean =>
+  process.platform === 'win32' || (statSync(file).mode & 0o077) === 0;
+
+// A copy whose erase committed but whose VACUUM or mode 600 then failed, with that failure.
+class ErasedUnfinished extends Error {
+  constructor(cause: unknown) {
+    super('erased, but not vacuumed or set to mode 600', { cause });
+  }
+}
+
+// SQLite's or the file system's code (`SQLITE_NOTADB`, `EACCES`), else the error's name.
+const errorCode = (error: unknown): string => {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string') return code;
+  return error instanceof Error ? error.name : 'unknown';
+};
 
 const writeBackup = (
   db: Database.Database,
@@ -107,20 +300,24 @@ const LEFT_BESIDE = ['', '-journal'];
 
 // The `.partial` files, and their journals, a daemon killed while copying left, of these copies of
 // this database only. A failure to delete one does not stop the copy: it never counts as a backup.
-const removePartials = (folder: string, pattern: RegExp): void => {
+// Returns the error codes of those it could not delete.
+const removePartials = (folder: string, pattern: RegExp): string[] => {
   const leftover = (name: string) =>
     LEFT_BESIDE.some((suffix) => {
       const end = `${PARTIAL}${suffix}`;
       return name.endsWith(end) && pattern.test(name.slice(0, -end.length));
     });
+  const failures: string[] = [];
   for (const name of readdirSync(folder)) {
     if (!leftover(name)) continue;
     try {
       rmSync(join(folder, name), { force: true });
-    } catch {
+    } catch (error) {
       // Left for the next copy to delete.
+      failures.push(errorCode(error));
     }
   }
+  return failures;
 };
 
 // Only files named exactly as backups of this database are ever deleted, never `written`, the one
