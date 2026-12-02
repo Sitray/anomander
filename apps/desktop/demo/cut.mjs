@@ -4,8 +4,8 @@
 //
 //   node apps/desktop/demo/cut.mjs <film.mp4> [--scenes computer,background,...] [--out <file>]
 //
-// The default scenes make the ~60 s cut for social feeds: the task on the computer, the chat, a
-// tool call that asks, the web search, the notification and the end card.
+// The default scenes make the short cut for social feeds, in the film's order: the mark, the chat,
+// a tool call that asks, the web search, the task on the computer, the notification and the end.
 
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -13,13 +13,14 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 const SHORT = [
+  'title',
+  'chat',
+  'notion',
+  'web',
   'computer',
   'background',
   'notch',
   'steps',
-  'chat',
-  'notion',
-  'web',
   'notify',
   'end',
 ];
