@@ -7,6 +7,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -190,36 +191,56 @@ const eraseInCopy = (file: string, { needs, erase }: CopyErase): void => {
   // `null` when the read-only look failed: a copy left with a hot journal by a daemon stopped
   // while erasing it can only be rolled back by a writer, so the writer decides.
   let needed: boolean | null;
+  let unvacuumed = false;
   try {
     const reading = openCopy(file, true);
     try {
       needed = needs(reading);
+      unvacuumed = reading.pragma('freelist_count', { simple: true }) !== 0;
     } finally {
       reading.close();
     }
   } catch {
     needed = null;
   }
-  if (needed === false) return;
+  if (needed === false) {
+    // An erase whose VACUUM or mode 600 failed (`ErasedUnfinished`) is finished by the next one,
+    // the retry its error invites, though nothing is left there to erase.
+    if (unvacuumed) finish(file, true);
+    else if (!isPrivate(file)) finish(file, false);
+    return;
+  }
   const copy = openCopy(file, false);
   try {
     if (needed !== true && !needs(copy)) return;
     erase(copy);
-    // Committed: a failure from here on leaves the copy erased, not as it was.
-    try {
-      copy.exec('VACUUM');
-    } catch (error) {
-      throw new ErasedUnfinished(error);
-    }
   } finally {
     copy.close();
   }
+  // Committed: a failure from here on leaves the copy erased, not as it was.
+  finish(file, true);
+};
+
+/** Vacuums the copy when asked, then sets its mode to 600; a failure is `ErasedUnfinished`. */
+const finish = (file: string, vacuum: boolean): void => {
   try {
+    if (vacuum) {
+      const copy = openCopy(file, false);
+      try {
+        copy.exec('VACUUM');
+      } finally {
+        copy.close();
+      }
+    }
     chmodSync(file, 0o600);
   } catch (error) {
     throw new ErasedUnfinished(error);
   }
 };
+
+/** Whether only the owner can read the copy; always so on Windows, where modes do not apply. */
+const isPrivate = (file: string): boolean =>
+  process.platform === 'win32' || (statSync(file).mode & 0o077) === 0;
 
 // A copy whose erase committed but whose VACUUM or mode 600 then failed, with that failure.
 class ErasedUnfinished extends Error {

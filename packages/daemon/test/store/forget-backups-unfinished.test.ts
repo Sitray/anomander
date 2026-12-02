@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -72,4 +72,32 @@ describe('a copy erased whose mode cannot be set afterwards', () => {
     expect(message).not.toContain(scratch);
     expect(readFileSync(copy).includes(SECRET)).toBe(false);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'is finished by the next erase, which the error invites, though nothing is left to erase',
+    () => {
+      const id = saveMemory(db, {
+        text: `Su clave es ${SECRET}`,
+        quote: `mi clave ${SECRET}`,
+        said: true,
+        confidence: 0.9,
+        message: `mi clave ${SECRET}`,
+        source: 'telegram:2',
+        replaces: null,
+        receivedAt: AT,
+        now: AT,
+      });
+      const copy = backupDatabaseDaily(db, new Date('2026-11-23T03:00:00Z'));
+      chmodSync(copy, 0o644);
+      failChmod = true;
+      expect(() => forgetMemories(db, [id])).toThrow(BackupsNotErasedError);
+      expect(statSync(copy).mode & 0o777).toBe(0o644);
+      failChmod = false;
+
+      // A "Sí" pressed again: nothing is current anywhere, yet the copy is finished.
+      expect(forgetMemories(db, [id])).toEqual([]);
+
+      expect(statSync(copy).mode & 0o777).toBe(0o600);
+    },
+  );
 });
