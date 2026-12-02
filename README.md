@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Sitray/anomander/releases/download/v0.2.0/ANOMANDER-0.2.0-demo.mp4"><b>▶ Watch the 2-minute demo</b></a> (MP4, 27 MB)
+</p>
+
+<p align="center">
   <a href="https://github.com/Sitray/anomander/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Sitray/anomander?include_prereleases&sort=semver"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="macOS (Apple silicon) and Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
@@ -45,7 +49,7 @@ You just write. ANOMANDER decides from your words whether to log something, look
 
 <p align="center">
   <img src="docs/media/expenses.jpg" alt="The Expenses screen: a month of expenses, each saying how ANOMANDER knows it" width="49%">
-  <img src="docs/media/always-allow.jpg" alt="A Notion call waiting for Allow, Always allow or Stop" width="49%">
+  <img src="docs/media/always-allow.jpg" alt="A Notion call waiting for Allow, Always allow or Stop, saying what Always allow covers" width="49%">
 </p>
 
 ## Why it is different
