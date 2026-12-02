@@ -75,21 +75,44 @@ const ANY_BACKUP = 'v\\d+|daily';
  */
 export class BackupsNotErasedError extends Error {
   // Plain fields: Node strips types for the scripts and refuses parameter properties.
+  /** How many copies were left as they were. */
   readonly failed: number;
   /** How many copies there were; `null` when the folder could not be listed. */
   readonly copies: number | null;
+  /** How many copies were erased but could not be vacuumed or set to mode 600 afterwards. */
+  readonly unfinished: number;
 
-  constructor(failed: number, copies: number | null, reasons: readonly string[]) {
+  constructor(
+    failed: number,
+    copies: number | null,
+    reasons: readonly string[],
+    unfinished: readonly string[] = [],
+  ) {
+    const parts = [
+      ...(failed > 0
+        ? [
+            `not to ${failed} of ${copies} backup copies (${reasons.join(', ')}); ` +
+              'they were left as they were',
+          ]
+        : []),
+      ...(unfinished.length > 0
+        ? [
+            `${unfinished.length} of ${copies} backup copies, erased, could not be vacuumed or ` +
+              `set to mode 600 afterwards (${unfinished.join(', ')}); their freed pages may still ` +
+              'hold what was erased',
+          ]
+        : []),
+    ];
     super(
       copies === null
         ? 'the erase was applied to the database but its backup copies could not be listed ' +
             `(${reasons.join(', ')}); none was erased`
-        : `the erase was applied to the database but not to ${failed} of ${copies} backup copies ` +
-            `(${reasons.join(', ')}); they were left as they were`,
+        : `the erase was applied to the database but ${parts.join('; and ')}`,
     );
     this.name = 'BackupsNotErasedError';
     this.failed = failed;
     this.copies = copies;
+    this.unfinished = unfinished.length;
   }
 }
 
@@ -122,14 +145,18 @@ export const eraseInBackups = (db: Database.Database, copyErase: CopyErase): voi
     throw new BackupsNotErasedError(1, null, [errorCode(error)]);
   }
   const total = copies.length + reasons.length;
+  const unfinished: string[] = [];
   for (const name of copies) {
     try {
       eraseInCopy(join(folder, name), copyErase);
     } catch (error) {
-      reasons.push(errorCode(error));
+      if (error instanceof ErasedUnfinished) unfinished.push(errorCode(error.cause));
+      else reasons.push(errorCode(error));
     }
   }
-  if (reasons.length > 0) throw new BackupsNotErasedError(reasons.length, total, reasons);
+  if (reasons.length > 0 || unfinished.length > 0) {
+    throw new BackupsNotErasedError(reasons.length, total, reasons, unfinished);
+  }
 };
 
 /** How `eraseInBackups` erases one copy. */
@@ -175,18 +202,31 @@ const eraseInCopy = (file: string, { needs, erase }: CopyErase): void => {
   }
   if (needed === false) return;
   const copy = openCopy(file, false);
-  let erased = false;
   try {
-    if (needed === true || needs(copy)) {
-      erase(copy);
+    if (needed !== true && !needs(copy)) return;
+    erase(copy);
+    // Committed: a failure from here on leaves the copy erased, not as it was.
+    try {
       copy.exec('VACUUM');
-      erased = true;
+    } catch (error) {
+      throw new ErasedUnfinished(error);
     }
   } finally {
     copy.close();
   }
-  if (erased) chmodSync(file, 0o600);
+  try {
+    chmodSync(file, 0o600);
+  } catch (error) {
+    throw new ErasedUnfinished(error);
+  }
 };
+
+// A copy whose erase committed but whose VACUUM or mode 600 then failed, with that failure.
+class ErasedUnfinished extends Error {
+  constructor(cause: unknown) {
+    super('erased, but not vacuumed or set to mode 600', { cause });
+  }
+}
 
 // SQLite's or the file system's code (`SQLITE_NOTADB`, `EACCES`), else the error's name.
 const errorCode = (error: unknown): string => {

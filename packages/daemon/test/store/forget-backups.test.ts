@@ -163,6 +163,20 @@ describe('forgetting a memory erases it in every backup copy', () => {
     }
   });
 
+  it('"Olvidar" erases the turns that say it from a copy taken before the memory was saved', () => {
+    turn(db, `mi clave es ${SECRET}`, 'Anotado.');
+    turn(db, '¿cuánto gasté ayer?', '12 €');
+    const [daily] = backUp() as [string, string];
+    const forgotten = remember(db, `Su clave es ${SECRET}`, `mi clave es ${SECRET}`, 'telegram:2');
+    expect(memoriesIn(daily)).toEqual([]);
+    expect(holdsSecret(daily)).toBe(true);
+
+    expect(forgetMemoryAndItsTurns(db, forgotten)).toBe(true);
+
+    expect(textsIn(daily)).toEqual(['¿cuánto gasté ayer?', '12 €']);
+    expect(holdsSecret(daily)).toBe(false);
+  });
+
   it('leaves a copy alone whose memory of that id is another one (a restored older database)', () => {
     const other = join(scratch, 'other.db');
     const restored = openDatabase(other);
