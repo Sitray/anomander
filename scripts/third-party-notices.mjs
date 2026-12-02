@@ -39,6 +39,9 @@ const LICENSE_FILE = /^(licen[cs]es?|copying|copyright|notice|unlicense)([-_.].*
 const CODE_FILE = /\.(rs|[cm]?[jt]sx?|json|map|toml)$/i;
 
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+/** By name, then by version as text (1.10.0 before 1.9.0): a stable order, not semver's. */
+const byNameThenVersion = (a, b) =>
+  byName(a, b) || (a.version < b.version ? -1 : a.version > b.version ? 1 : 0);
 
 /** The license files of the package in `dir`, sorted by name, with their texts. */
 export const licenseFiles = (dir) => {
@@ -61,9 +64,11 @@ export const licenseFiles = (dir) => {
 };
 
 /**
- * The crates of `cargo metadata`'s resolve that the root package links: its normal dependencies
- * and theirs, never a dev or build-only one. Workspace and path crates (no `source`) are followed
- * but not listed: they are ANOMANDER's own. Sorted by name, then version.
+ * The crates of `cargo metadata`'s resolve that the root package builds on: its normal
+ * dependencies and theirs, never a dev or build-only one. Proc-macro crates (and theirs, such as
+ * `syn`) are normal dependencies that run at compile time: they are listed too, on purpose, since
+ * more is the safe side of a notice. Workspace and path crates (no `source`) are followed but not
+ * listed: they are ANOMANDER's own. Sorted by name, then version as text.
  */
 export const rustPackages = (metadata) => {
   const packages = new Map(metadata.packages.map((p) => [p.id, p]));
@@ -88,7 +93,7 @@ export const rustPackages = (metadata) => {
       repository: p.repository ?? '',
       dir: dirname(p.manifest_path),
     }))
-    .sort((a, b) => byName(a, b) || (a.version < b.version ? -1 : 1));
+    .sort(byNameThenVersion);
 };
 
 /** The folder of the package `name` as Node finds it from `from`, through each `node_modules`. */
@@ -103,7 +108,7 @@ const findPackage = (from, name) => {
 /**
  * The packages the window at `app` bundles: its production dependencies and theirs, as pnpm lays
  * them out. A workspace package (outside any `node_modules`) is followed but not listed. Sorted by
- * name, then version.
+ * name, then version as text.
  */
 export const jsPackages = (app) => {
   const found = new Map();
@@ -128,7 +133,7 @@ export const jsPackages = (app) => {
       repository: typeof own.repository === 'string' ? own.repository : (own.repository?.url ?? ''),
       dir,
     }))
-    .sort((a, b) => byName(a, b) || (a.version < b.version ? -1 : 1));
+    .sort(byNameThenVersion);
 };
 
 /**
@@ -162,7 +167,7 @@ export const renderNotices = ({ triple, rust, js }) => {
     'The daemon the app carries keeps the license files of its dependencies in daemon/node_modules,',
     "and Node's in daemon/bin/LICENSE.",
     '',
-    `Rust crates compiled into the app (${triple})`,
+    `Rust crates the app is built from, proc macros included (${triple})`,
     '',
     ...rustLines,
     '',

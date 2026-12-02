@@ -268,6 +268,8 @@ const stage = async () => {
   if (NODE.version.split('.')[0] !== major)
     fail(`Node ${NODE.version} is not .node-version's ${major}`);
 
+  // A failed run leaves no notices of another target beside the new daemon folder.
+  rmSync(NOTICES, { force: true });
   rmSync(PARTIAL, { recursive: true, force: true });
   mkdirSync(PARTIAL, { recursive: true });
   copySources(PARTIAL);
