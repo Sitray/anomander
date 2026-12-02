@@ -38,6 +38,8 @@ export interface HandlersDeps<M> {
   textModel: ModelId;
   visionModel: ModelId;
   setupGaps: () => Promise<readonly SetupGap[]>;
+  /** DK-23 AC6: the saved models pi-ai's catalogue lacks, known at the start. */
+  modelGaps: readonly SetupGap[];
   notify: Notify;
   connected: NonNullable<TextExpenseDeps['connected']>;
   now: () => Date;
@@ -55,6 +57,7 @@ export const createHandlers = <M>({
   textModel,
   visionModel,
   setupGaps,
+  modelGaps,
   notify,
   connected,
   now,
@@ -86,6 +89,7 @@ export const createHandlers = <M>({
     visionModel: deps.visionModel ?? model,
     budget,
     gaps: setupGaps,
+    modelGaps,
     timeoutMs: config.processorTimeoutMs,
     logger,
   });

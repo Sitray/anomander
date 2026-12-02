@@ -58,6 +58,11 @@ export interface ChatScreenProps {
    */
   onAddWebSearch?: () => Promise<boolean>;
   /**
+   * DK-23 AC6: the models the setup names that the daemon says pi-ai's catalogue lacks, as
+   * its connection opens; empty while the connection is not open.
+   */
+  onModelsUnavailable?: (models: string[]) => void;
+  /**
    * B25: opens an http(s) address in the principal's browser; absent where the shell cannot.
    * B86: when the promise it returns rejects, the composer says the link did not open.
    */
@@ -87,7 +92,7 @@ const proposing = ({ messages }: Conversation): boolean =>
 export function ChatScreen(props: ChatScreenProps) {
   const { daemon, channel, onThinking, onReply, onCaptureScreen, onPerformAction } = props;
   const { onReveal, onTaskRunning, subscribeStop, model = null, onAddWebSearch } = props;
-  const { subscribeShown, subscribeStoredChanged, onOpenLink } = props;
+  const { subscribeShown, subscribeStoredChanged, onOpenLink, onModelsUnavailable } = props;
   const draft = useDraft();
   const computer = useMemo(
     () =>
@@ -109,6 +114,7 @@ export function ChatScreen(props: ChatScreenProps) {
     ...(onCaptureScreen === undefined ? {} : { look: () => onCaptureScreen() }),
     onProblem: draft.warn,
     ...(onAddWebSearch === undefined ? {} : { addWebSearch: onAddWebSearch }),
+    ...(onModelsUnavailable === undefined ? {} : { onModelsUnavailable }),
   });
   const { warn, withdraw } = draft;
   // B86: a link that did not open says so until one opens, which takes back only that notice.

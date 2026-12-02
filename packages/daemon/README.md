@@ -882,9 +882,17 @@ Telegram is an error that names the missing variable. Everything else that block
 call is a gap (`src/setup/setup-guide.ts`), sent as S-70 with one line per gap:
 
 - **Model gaps**, found once in `main.ts` by `resolveModels`: a model variable unset (S-71) or
-  naming a model pi-ai does not know (S-72). Only a restart rereads `.env`, so `main.ts` starts
-  `startSetupGuide` instead of the daemon: a bot with no store, processor or scheduler that
-  answers everything with the guide except `/login` and `/logout`.
+  naming a model pi-ai does not know (S-72). Only a restart rereads `.env`. While a model is
+  unset, `main.ts` starts `startSetupGuide` instead of the daemon: a bot with no store,
+  processor or scheduler that answers everything with the guide except `/login` and `/logout`.
+  A model that is named but not in pi-ai's catalogue (a typo, or one pi-ai dropped after it was
+  saved, as 1.7 dropped `openai/o3-mini`) starts the full daemon with `modelGaps`: the store,
+  its migrations, the read API, the app's views and every scheduled job run as ever, but every
+  turn answers the guide, a probe answers `model_unknown`, a receipt queued for the budget waits
+  with its images instead of being read, it logs `anomander models unavailable: <models>` before
+  the local channel listens (the desktop app's shell reads it for its menu bar), and each
+  connection of the desktop app gets a `models_unavailable` event, so its window says the model
+  is gone instead of "En marcha".
 - **Connection gaps**, found on every message by `createConnectionGaps` with pi-ai's `checkAuth`:
   a provider of either model with no login and no API key (S-73). The full daemon replies the
   guide instead of calling the processor, so a `/login` completes setup without a restart.

@@ -15,7 +15,16 @@ export type SetupGap =
 
 export type ResolvedModels<M> =
   | { ready: true; model: M; visionModel: M; providerIds: readonly string[] }
-  | { ready: false; gaps: readonly SetupGap[] };
+  | {
+      ready: false;
+      gaps: readonly SetupGap[];
+      /**
+       * DK-23 AC6: both models are named, but pi-ai's catalogue lacks at least one (`gaps`
+       * are all `model_unknown`). What it still has is here, so the daemon can keep its store and
+       * the jobs that need no model; absent while a model is unset, when only the guide runs.
+       */
+      named?: { model: M | undefined; visionModel: M | undefined; providerIds: readonly string[] };
+    };
 
 const named = ({ provider, id }: ModelId) => `${provider}/${id}`;
 
@@ -30,6 +39,7 @@ export const resolveModels = <M>(
   }
   const text = getModel(model.provider, model.id);
   const vision = getModel(visionModel.provider, visionModel.id);
+  const providerIds = [...new Set([model.provider, visionModel.provider])];
   if (text === undefined || vision === undefined) {
     const unknown = (variable: ModelVariable, id: ModelId): SetupGap[] => [
       { kind: 'model_unknown', variable, model: named(id) },
@@ -40,15 +50,16 @@ export const resolveModels = <M>(
         ...(text === undefined ? unknown('ANOMANDER_MODEL', model) : []),
         ...(vision === undefined ? unknown('ANOMANDER_VISION_MODEL', visionModel) : []),
       ],
+      named: { model: text, visionModel: vision, providerIds },
     };
   }
-  return {
-    ready: true,
-    model: text,
-    visionModel: vision,
-    providerIds: [...new Set([model.provider, visionModel.provider])],
-  };
+  return { ready: true, model: text, visionModel: vision, providerIds };
 };
+
+/** DK-23 AC6: the models of `gaps` pi-ai's catalogue lacks, as the setup names them, once. */
+export const unknownModels = (gaps: readonly SetupGap[]): string[] => [
+  ...new Set(gaps.flatMap((gap) => (gap.kind === 'model_unknown' ? [gap.model] : []))),
+];
 
 export interface ConnectionGapsDeps {
   providerIds: readonly string[];

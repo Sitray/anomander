@@ -1,8 +1,11 @@
 // Daemon entry point: reads the configuration (PRD §14.4), resolves the model through pi-ai
 // (R-15 AC1) and starts the store, the front doors (Telegram while it is configured, the desktop
 // app's local channel while `ANOMANDER_LOCAL_TOKEN` is set) and, while `ANOMANDER_API_TOKEN` is set,
-// the read API (RA-2), or the setup guide while `.env` names no usable model (R-28). pi-ai reads the stored logins from `ANOMANDER_AUTH_PATH` on every
-// request (R-15 AC3, R-27 AC5), or, under the desktop app, from `ANOMANDER_AUTH_JSON` (DK-5 AC1).
+// the read API (RA-2), or the setup guide while `.env` leaves a model unset (R-28). A model `.env`
+// names that pi-ai's catalogue lacks (DK-23 AC6) keeps the store and every job that
+// needs no model; only the turns answer the guide. pi-ai reads the stored logins from
+// `ANOMANDER_AUTH_PATH` on every request (R-15 AC3, R-27 AC5), or, under the desktop app, from
+// `ANOMANDER_AUTH_JSON` (DK-5 AC1).
 // The desktop app hands every secret over on stdin instead of the environment (DK-5 AC2).
 import { type ExitCode, exitCodes } from '@anomander/protocol';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
@@ -114,19 +117,29 @@ const login = {
 
 const anomander = await orFail(
   () => {
-    if (!resolved.ready) {
-      return startSetupGuide(config, { gaps: resolved.gaps, login, logger: log });
+    const named = resolved.ready ? resolved : resolved.named;
+    if (named === undefined) {
+      return startSetupGuide(config, {
+        gaps: resolved.ready ? [] : resolved.gaps,
+        login,
+        logger: log,
+      });
     }
     return startAnomander(config, {
+      // DK-23 AC6: no turn reaches a model the catalogue lacks (`modelGaps`); should one, it fails as
+      // any other processor call does.
       complete: (target, context, signal) =>
-        models.complete(target, context, signal === undefined ? {} : { signal }),
-      model: resolved.model,
-      visionModel: resolved.visionModel,
+        target === undefined
+          ? Promise.reject(new Error("the saved model is not in pi-ai's catalogue"))
+          : models.complete(target, context, signal === undefined ? {} : { signal }),
+      model: named.model,
+      visionModel: named.visionModel,
+      modelGaps: resolved.ready ? [] : resolved.gaps,
       login,
       logger: log,
       printOAuth,
       setupGaps: createConnectionGaps({
-        providerIds: resolved.providerIds,
+        providerIds: named.providerIds,
         checkAuth: (providerId) => models.checkAuth(providerId),
         logger: log,
       }),

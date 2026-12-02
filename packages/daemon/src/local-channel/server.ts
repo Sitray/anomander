@@ -146,6 +146,11 @@ export interface LocalChannelDeps {
    * throws; without it a probe answers `failed`.
    */
   probe?: () => Promise<ProbeOutcome>;
+  /**
+   * DK-23 AC6: the models the setup names that pi-ai's catalogue lacks. While there is one,
+   * every connection is told as it opens, with a `models_unavailable`. Absent, there is none.
+   */
+  unavailableModels?: readonly string[];
 }
 
 export interface LocalChannelAddress {
@@ -291,7 +296,7 @@ const unsupported = (images: ChatRequest & { type: 'receipt' }): string | undefi
 
 export const startLocalChannel = (deps: LocalChannelDeps): LocalChannel => {
   const { handlers, conversation, memory, expenses, logger, now = () => new Date() } = deps;
-  const { onConnected } = deps;
+  const { onConnected, unavailableModels = [] } = deps;
   const grants: ConnectionGrants = deps.grants ?? {
     list: () => [],
     revoke: () => {
@@ -556,6 +561,13 @@ export const startLocalChannel = (deps: LocalChannelDeps): LocalChannel => {
     const stoppable: Stoppable = new Map();
     socket.on('error', (error) => logger.warn('local channel connection error', { error }));
     if (loginWaits) send(socket, loginWaitingEvent()).catch(() => {});
+    if (unavailableModels.length > 0) {
+      send(socket, {
+        type: 'models_unavailable',
+        inReplyTo: null,
+        models: [...unavailableModels],
+      }).catch(() => {});
+    }
     onConnected?.();
     socket.on('message', (data, isBinary) => {
       handle(socket, isBinary ? null : data.toString(), stoppable).catch((error: unknown) => {

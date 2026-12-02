@@ -452,7 +452,7 @@ When something the daemon needs from `.env` is missing, it says what instead of 
 - AC1: `/start` replies S-69 when setup is complete, or the guide otherwise. It is handled by code (R-17 AC8) and is never a recent turn.
 - AC2: Setup is incomplete when `ANOMANDER_MODEL` or `ANOMANDER_VISION_MODEL` is unset (S-71), names a model pi-ai does not know (S-72, once per variable), or a provider of those models has neither a login nor an API key (S-73, once per provider, named by its `/login` button label, or by its pi-ai provider ID when it has none).
 - AC3: The guide is S-70 followed by one line per gap, in the order of AC2. While setup is incomplete, the daemon sends it once when it starts and replies it to every text, receipt and button press except the routes of R-17 AC7. The same gaps are logged in English at start. In the desktop app's chat the lines are S-171 to S-173, which name the app's window instead of `.env` and `/login` (desktop PRD DK-23 AC5).
-- AC4: The connection gaps are checked on every message, so a login (R-27) completes setup without a restart. The check runs before the message's turn and gives up after 5 seconds, counting setup as complete; a complete setup is not checked again for 30 seconds (T14). A model gap needs a change to `.env` and a restart; until then no processor call, store access or scheduled job runs.
+- AC4: The connection gaps are checked on every message, so a login (R-27) completes setup without a restart. The check runs before the message's turn and gives up after 5 seconds, counting setup as complete; a complete setup is not checked again for 30 seconds (T14). A model gap needs a change to `.env` and a restart. Until then no processor call runs. While a model is unset, no store access or scheduled job runs either. A model that is named but pi-ai does not know (S-72), such as one pi-ai dropped after it was saved, keeps the store, its migrations, the read API and every scheduled job that needs no model (reminders, digest, weekly summary, retention, daily backups); a receipt queued by the budget (R-12 AC3) waits, with its images, until a model is set, and the desktop app's window says the model is no longer available instead of that ANOMANDER is running (desktop PRD DK-23).
 - AC5: The daemon needs at least one front door: Telegram (`TELEGRAM_BOT_TOKEN` with `ANOMANDER_PRINCIPAL_CHAT_ID`) or the desktop app's local channel (`ANOMANDER_LOCAL_TOKEN`, `docs/desktop-prd.md` DK-3). Without either, nobody can talk to it, so it exits and its log names both, with where to get the Telegram ones (@BotFather, @userinfobot). Half of Telegram, one variable without the other, is an error that names the missing one. Without Telegram nothing polls or is sent there, and what only Telegram serves (`/login`, `/logout`, `/mcp`, `/exportar`) is absent; messages sent unasked reach the desktop app while it is connected, and wait for it otherwise (desktop PRD DK-22).
 
 ### R-29 Backup and export
@@ -554,7 +554,7 @@ Amounts are formatted with `Intl.NumberFormat('es-ES', { style: 'currency', curr
 | S-69 | `¡Hola!` |
 | S-70 | `¡Hola! Me falta:` followed by one line per gap (S-71 to S-73) |
 | S-71 | `- El modelo y el modelo de visión (ANOMANDER_MODEL y ANOMANDER_VISION_MODEL en el .env).` |
-| S-72 | `- Un modelo que exista en {variable}: {modelo} no lo encuentro.` |
+| S-72 | `- Otro modelo en {variable}: {modelo} ya no está disponible o no existe.` |
 | S-73 | `- Conectar tu cuenta de {proveedor} (/login o su API key en el .env).` |
 | S-74 | `¿Te mando cada semana un resumen de tus gastos?` |
 | S-75 | `Hecho: te mando el resumen de tus gastos cada semana.` |
@@ -578,7 +578,7 @@ Amounts are formatted with `Intl.NumberFormat('es-ES', { style: 'currency', curr
 | S-106 | `Deshecho: vuelve a ser {total} ({categoria}).` (S-105 for an expense with no merchant) |
 | S-130 | `Lo he dejado aquí. Lo que ya estaba hecho se queda como está.` (a turn stopped from the app, desktop PRD DK-19 AC4) |
 | S-171 | `- Elegir el modelo: abre Configuración, en la barra de arriba.` (S-71 in the desktop app's chat, desktop PRD DK-23 AC5) |
-| S-172 | `- Un modelo que exista: {modelo} no lo encuentro. Elige otro en Configuración.` (S-72 in the app's chat, once per model) |
+| S-172 | `- Otro modelo: {modelo} ya no está disponible o no existe. Elige otro en Configuración.` (S-72 in the app's chat, once per model) |
 | S-173 | `- Conectar tu cuenta de {proveedor}: pon su clave en Configuración o conéctala en Suscripciones.` (S-73 in the app's chat) |
 | S-180 | `Permitir siempre` (desktop PRD DK-24 AC1: a button under a call of a task with connections) |
 | S-181 | `Quiero usar «{herramienta}» de «{servidor}» con: {resumen}` followed, on the next line, by the exact JSON of the arguments (DK-24 AC4) |

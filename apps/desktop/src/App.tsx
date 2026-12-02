@@ -45,6 +45,22 @@ export function App() {
   useEffect(() => {
     if (notConfigured) setOpen('setup');
   }, [notConfigured]);
+  // DK-23 AC6: the daemon runs, but a model the setup names is not in pi-ai's catalogue: the
+  // status says so, and the setup, where another is picked, opens by itself as above.
+  const [unavailableModels, setUnavailableModels] = useState<readonly string[]>([]);
+  const onModelsUnavailable = useCallback(
+    (models: string[]) =>
+      setUnavailableModels((known) =>
+        known.length === models.length && known.every((model, at) => model === models[at])
+          ? known
+          : models,
+      ),
+    [],
+  );
+  const modelGone = unavailableModels.length > 0 || snapshot?.daemon.reason === 'model_unavailable';
+  useEffect(() => {
+    if (modelGone) setOpen('setup');
+  }, [modelGone]);
 
   // A file dropped outside the chat would otherwise replace the window with that file.
   useEffect(() => {
@@ -145,6 +161,7 @@ export function App() {
         memoryOpen={open === 'memory'}
         onToggleMemory={open === 'memory' ? close : () => setOpen('memory')}
         onDismissError={shell.dismissError}
+        unavailableModels={unavailableModels}
       />
       <main className="main" ref={main}>
         {snapshot === null ? (
@@ -178,6 +195,7 @@ export function App() {
                 onOpenSetup={() => setOpen('setup')}
                 onStart={shell.start}
                 onAddWebSearch={onAddWebSearch}
+                onModelsUnavailable={onModelsUnavailable}
               />
             </div>
             {open === 'setup' && (
