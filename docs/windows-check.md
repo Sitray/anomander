@@ -13,6 +13,10 @@ Note what fails, with the step's number, and attach "Copiar diagnóstico" (step 
       "Run anyway", and puts ANOMANDER in the Start menu.
 - [ ] Opening ANOMANDER shows the chat window and, in the notification area (perhaps under the
       "^" arrow), the icon of two linked rings. No console window opens, then or later.
+- [ ] With the chat closed to the notification area, open ANOMANDER again from the Start menu:
+      the same chat window comes to the front. Task Manager › Processes lists one ANOMANDER, the
+      notification area keeps one icon, and the window does not say "Ya hay otro ANOMANDER
+      abierto".
 - [ ] With the setup empty, the window shows the setup screen and the icon's tooltip says
       "ANOMANDER está detenido: falta configurarlo".
 
