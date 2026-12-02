@@ -697,6 +697,18 @@ describe('the stored conversation (DK-16)', () => {
     expect(query('SELECT id FROM conversation_moved')).toHaveLength(2);
   });
 
+  it('R-23 AC7: with a backup copy it cannot erase, clear_history erases the conversation and the recent turns, then answers S-22', async () => {
+    const chat = await client(await start());
+    await chat.ask({ type: 'text', text: '23 € cena' });
+    writeFileSync(join(scratch, 'anomander.db.backup-daily-20261121T030000Z'), 'not a database');
+
+    expect(reply(await chat.ask({ type: 'clear_history' })).text).toBe(strings.processingFailed());
+
+    expect(query('SELECT id FROM conversation')).toEqual([]);
+    await chat.ask({ type: 'text', text: '23 € comida' });
+    expect(interpreted.at(-1)?.recent).toEqual([]);
+  });
+
   it('while setup is incomplete, history is empty and an erase answers S-22', async () => {
     const guide = startSetupGuide(
       { ...config({ ANOMANDER_LOCAL_TOKEN: TOKEN }), localPort: 0 },
