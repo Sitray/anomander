@@ -129,6 +129,10 @@ describe('the computer planner (DK-10)', () => {
     ['Cmd+L', key('l', ['cmd']), false],
     ['Shift+Tab', key('tab', ['shift']), false],
     ['Tab', key('tab'), false],
+    // The focus decides these, and only the shell reads it (T1b): it asks off a field.
+    ['Backspace, judged by the shell', key('backspace'), false],
+    ['E, judged by the shell', key('e'), false],
+    ['Shift+3, judged by the shell', key('3', ['shift']), false],
   ])('AC1: whether %s waits for the principal: %s', async (_label, step, careful) => {
     expect(await planned(step)).toMatchObject({ kind: 'action', confirm: careful });
   });
