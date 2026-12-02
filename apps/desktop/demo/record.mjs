@@ -5,6 +5,8 @@
 //   node apps/desktop/demo/record.mjs --out <folder> --shots 2,9.5,31   (PNG stills only, no MP4)
 //   ... --channel chrome                (the Google Chrome of this machine, headless)
 //
+// Beside the MP4 it writes `<name>.scenes.json`: when each scene starts, for `cut.mjs`.
+//
 // It needs `ffmpeg` on the PATH and Playwright with its Chromium. Playwright is not a dependency
 // of this repository: install it anywhere (`npm i --prefix <tools> playwright && npx --prefix
 // <tools> playwright install chromium`) and pass `--tools <tools>`, or set `DEMO_TOOLS`.
@@ -334,6 +336,8 @@ const main = async () => {
     const began = Date.now();
     let frames = 0;
     let scene = '';
+    /** When each scene starts, in seconds of film. */
+    const scenes = [];
     let speed = 1;
     for (;;) {
       const state = await page.evaluate(tick, frameMs * speed);
@@ -341,6 +345,7 @@ const main = async () => {
       const time = frames / fps;
       if (state.scene !== scene) {
         scene = state.scene;
+        scenes.push({ scene, start: Number(time.toFixed(3)) });
         console.log(`${time.toFixed(2).padStart(7)} s  ${scene}`);
       }
       if (video !== null) await video.write(await shoot());
@@ -356,6 +361,13 @@ const main = async () => {
       if (frames > fps * 200) throw new Error('the film did not end in 200 seconds');
     }
     await video?.end();
+    if (video !== null) {
+      const seconds = Number((frames / fps).toFixed(3));
+      await writeFile(
+        path.join(out, name.replace(/\.mp4$/, '.scenes.json')),
+        `${JSON.stringify({ fps, seconds, scenes }, null, 2)}\n`,
+      );
+    }
     const took = ((Date.now() - began) / 1000).toFixed(0);
     console.log(`${frames} frames, ${(frames / fps).toFixed(2)} s of film, recorded in ${took} s`);
     if (video !== null) console.log(path.join(out, name));
