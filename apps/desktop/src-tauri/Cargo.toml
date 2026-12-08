@@ -59,7 +59,7 @@ tauri-plugin-single-instance = "=2.5.5"
 # The log's capture of stdout and stderr, the OS version of the diagnostics, opening a URL, the
 # daemon's Job Object, the owner-only access lists of the data folder, the sweep of secret parts,
 # the language of the display.
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
   "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Globalization",
