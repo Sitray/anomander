@@ -18,12 +18,12 @@
     "@anomander/core": "workspace:*",
     "@anomander/protocol": "workspace:*",
     "@anomander/telegram": "workspace:*",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "better-sqlite3": "13.2.0",
-    "croner": "11.0.1",
-    "pi-web-access": "0.48.0",
-    "ws": "8.23.1",
+    "croner": "11.2.0",
+    "pi-web-access": "0.49.0",
+    "ws": "8.23.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
